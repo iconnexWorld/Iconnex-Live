@@ -13,6 +13,8 @@ function fixture(loop = clips.map((clip) => clip.file), transition = 'cut') {
   const events = [];
   const files = new Map();
   const muted = new Map([['mic', false], ['quiet', true]]);
+  let cursor = 0;
+  const frozen = new Set();
   const booth = new BoothPlayback({
     state: {
       programName: TALK, installed: true, safe: { active: false },
@@ -40,7 +42,7 @@ function fixture(loop = clips.map((clip) => clip.file), transition = 'cut') {
         case 'GetMediaInputStatus':
           return files.get(data.inputName)?.endsWith(bad.file)
             ? { mediaState: 'OBS_MEDIA_STATE_ERROR' }
-            : { mediaState: files.get(data.inputName) === 'ended' ? 'OBS_MEDIA_STATE_ENDED' : 'OBS_MEDIA_STATE_PLAYING', mediaCursor: 100, mediaDuration: 30000 };
+            : { mediaState: files.get(data.inputName) === 'ended' ? 'OBS_MEDIA_STATE_ENDED' : 'OBS_MEDIA_STATE_PLAYING', mediaCursor: frozen.has(data.inputName) ? 100 : cursor += 50, mediaDuration: 30000 };
         case 'GetInputMute': return { inputMuted: muted.get(data.inputName) };
         case 'SetInputMute':
           muted.set(data.inputName, data.inputMuted);
@@ -49,7 +51,9 @@ function fixture(loop = clips.map((clip) => clip.file), transition = 'cut') {
         case 'SetInputAudioMonitorType':
           events.push(['monitor', data.inputName, data.monitorType]);
           break;
-        case 'TriggerMediaInputAction': break;
+        case 'TriggerMediaInputAction':
+          if (data.mediaAction.endsWith('RESTART')) events.push(['restart', data.inputName]);
+          break;
         case 'SetCurrentProgramScene':
           events.push(['program', data.sceneName]);
           this.name = data.sceneName;
@@ -59,7 +63,7 @@ function fixture(loop = clips.map((clip) => clip.file), transition = 'cut') {
       }
     } }
   });
-  return { booth, muted, events, files };
+  return { booth, muted, events, files, frozen };
 }
 
 test('Booth insert cues first, pauses microphones, and restores them after returning to Program', async () => {
@@ -69,6 +73,7 @@ test('Booth insert cues first, pauses microphones, and restores them after retur
   assert.deepEqual(events, [
     ['cue', deck.input],
     ['monitor', deck.input, 'OBS_MONITORING_TYPE_MONITOR_AND_OUTPUT'],
+    ['restart', deck.input],
     ['mute', 'mic', true],
     ['program', deck.obs],
     ['mute', deck.input, false]
@@ -118,4 +123,22 @@ test('Logo Wipe covers interview to clip and back, but not one loop clip to the 
   const cuts = events.filter(([type]) => type === 'wipe' || type === 'program').map(([type, name]) => name ?? type);
   assert.deepEqual(cuts, ['wipe', BOOTH_DECKS[0].obs, BOOTH_DECKS[1].obs, 'wipe', TALK]);
   assert.equal(booth.onAir(), null);
+});
+
+test('A clip frozen in OBS after the cut is restarted once, then skipped', async () => {
+  const { booth, events, frozen } = fixture();
+  const deck = BOOTH_DECKS[0];
+  const restarts = () => events.filter(([type]) => type === 'restart').length;
+  await booth.start('insert', first.file);
+  frozen.add(deck.input);
+  await booth.poll();
+  booth.current.movedAt -= 1000;
+  await booth.poll();
+  assert.equal(restarts(), 2); // the cue, then the kick
+  assert.ok(booth.current);
+  booth.current.movedAt -= 3000;
+  await booth.poll();
+  assert.equal(booth.current, null);
+  assert.match(booth.error, /คลิปค้าง/);
+  assert.equal(await booth.program(), TALK);
 });

@@ -359,33 +359,126 @@
         ${(custom.length || presets.some((s) => s.manual)) && sh.transition === 'wipe' ? '<span class="small muted">ฉากที่จัดเองใน OBS ใช้ Fade เมื่อเลือก Logo Wipe</span>' : ''}</div></details>`}`);
   }
 
-  function boothControls(disabled) {
-    const booth = S.live.booth || {};
+  // Booth view: a live page (what is on air, what happens next) and a step-by-step setup page.
+  const clipTitle = (clip) => String(clip?.name || '').replace(/\.(mp4|webm)$/i, '');
+  const boothLeft = () => {
+    const b = S.live.booth;
+    if (!b?.duration) return '';
+    const t = Math.max(0, Math.ceil((b.duration - (Date.now() - b.startedAt)) / 1000));
+    return `เหลือ ${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+  };
+  function boothState() {
+    const sb = S.show.booth || { loop: [], inserts: [], sponsorId: '' };
     const catalog = new Map((S.show.waitingClips || []).map((clip) => [clip.file, clip]));
-    const insert = (S.show.booth?.inserts || []).map((file) => catalog.get(file)).filter(Boolean);
-    const canLoop = (S.show.booth?.loop || []).some((file) => catalog.has(file));
-    const blocked = disabled || (booth.busy || S.live.safe.active ? 'disabled' : '');
+    const loop = sb.loop.map((file) => catalog.get(file)).filter(Boolean);
+    const inserts = sb.inserts.map((file) => catalog.get(file)).filter(Boolean);
+    const sponsor = S.show.partners.find((p) => p.id === sb.sponsorId && p.on && p.logo);
+    const steps = [loop.length + inserts.length > 0, !!sponsor, !!String(sb.location || '').trim()];
+    return { sb, catalog, loop, inserts, sponsor, steps, left: steps.filter((done) => !done).length };
+  }
+  const boothReady = (left) => `<span class="booth-chip ${left ? 'warn' : 'ok'}">${left ? `เหลือ ${left} ขั้น` : 'พร้อมแล้ว'}</span>`;
+
+  function boothControls(disabled) {
+    return ui.boothSetup ? boothSetup(disabled) : boothLive(disabled);
+  }
+
+  function boothLive(disabled) {
+    const L = S.live;
+    const booth = L.booth || {};
+    const { loop, inserts, left } = boothState();
+    const safe = L.safe.active;
+    const mode = safe ? 'safe' : booth.mode || (L.program === 'main' ? 'interview' : 'other');
+    const clip = booth.file ? clipTitle({ name: booth.name }) : '';
+    const at = loop.findIndex((c) => c.file === booth.file) + 1;
+    const [title, sub, next] = {
+      interview: ['สัมภาษณ์', 'กล้องเต็มจอ · โลโก้คู่ Partner · ป้ายชื่อ', 'กดคลิปแทรกได้ทุกเมื่อ ระบบพักไมค์ให้เอง'],
+      insert: ['คลิปแทรก', clip, 'จบคลิปแล้วกลับสัมภาษณ์เอง ไมค์กลับมาเอง'],
+      loop: ['วนคลิป', at ? `${at} / ${loop.length} · ${clip}` : clip, 'วนไปเรื่อยๆ จนกว่าจะกด สัมภาษณ์'],
+      safe: ['Safe', 'ภาพพัก · ไมค์ปิดทั้งหมด', 'กด ออกจาก Safe เพื่อกลับฉากเดิม'],
+      other: [connected() ? sceneName(L.program) : 'ออฟไลน์', 'ฉากปกติ ไม่ใช่ฉากบูธ', 'กด สัมภาษณ์ เพื่อขึ้นกล้องเต็มจอ']
+    }[mode];
+    const mics = (L.audio || []).filter(({ microphone, name }) => microphone || name.startsWith('IX Mic '));
+    const mic = safe ? ['ไมค์ปิดทั้งหมด', 'warn'] : booth.mode ? ['ไมค์พักระหว่างคลิป', 'warn']
+      : !mics.length ? null : mics.some((m) => !m.muted) ? ['ไมค์เปิด', 'ok'] : ['ไมค์ปิดอยู่', 'warn'];
+    const blocked = disabled || (booth.busy || safe ? 'disabled' : '');
+    const tile = (act, label, hint, on, dis) => `<button class="scene ${on ? 'program' : ''}" data-act="${act}" ${on ? 'aria-current="true"' : ''} ${dis}>
+      ${on ? '<span class="top"><span class="badge">ON AIR</span></span>' : ''}
+      <span class="name"><b>${label}</b><span>${hint}</span></span></button>`;
     return `
       <div class="booth-controls">
-        <div class="booth-primary">
-          <button class="btn" data-act="boothTalk" ${disabled || (S.live.safe.active ? 'disabled' : '')}>สัมภาษณ์</button>
-          <button class="btn ghost" data-act="boothLoop" ${blocked || (!canLoop ? 'disabled' : '')}>วนคลิป</button>
-          ${booth.mode || booth.busy ? `<button class="btn ghost" data-act="boothReturn" ${disabled}>กลับฉากเดิม</button>` : ''}
-        </div>
-        ${booth.busy ? '<span class="small muted" role="status">กำลังเตรียมคลิปใน OBS…</span>' : ''}
-        ${booth.error ? `<span class="small booth-error" role="alert">${esc(booth.error)}</span>` : ''}
-        ${insert.length ? `<div class="booth-inserts">${insert.map((clip) => `<button class="btn ghost" data-act="boothInsert" data-v="${esc(clip.file)}" ${blocked}>${esc(clip.name)}</button>`).join('')}</div>` : ''}
-        <div class="booth-primary">
-          <button class="btn ghost" data-act="boothSettings">ตั้งคลิปและโลโก้บูธ</button>
-          <button class="btn ghost" data-act="boothDisplays" ${disabled}>เลือกจอใหญ่</button>
-        </div>
-        ${ui.boothDisplays ? `<form class="booth-projector" id="boothProjector">
-          <label class="field"><span>จอของเครื่อง OBS</span><select name="display" required>
-            <option value="">เลือกจอ</option>
-            ${ui.boothDisplays.map((m) => `<option value="${esc(m.monitorIndex)}">${esc(m.monitorName)} · ${esc(m.monitorWidth)}×${esc(m.monitorHeight)}</option>`).join('')}
-          </select></label>
-          <button type="submit" class="btn" ${disabled}>เปิด Program เต็มจอ</button>
-        </form>` : ''}
+        <section class="booth-now ${booth.mode ? 'in-clip' : ''}" aria-label="บนจอตอนนี้">
+          <div class="booth-now-head"><span class="booth-onair"><i></i>บนจอตอนนี้</span>${mic ? `<span class="booth-chip ${mic[1]}">${mic[0]}</span>` : ''}</div>
+          <div class="booth-now-main">
+            <div class="booth-thumb" data-mode="${mode}" aria-hidden="true"><i class="brand"></i><i class="live"></i><i class="lt"></i><i class="bar"></i><i class="cap"></i><i class="corner"></i></div>
+            <div class="booth-now-text"><b>${esc(title)}</b><span>${esc(sub)}</span></div>
+          </div>
+          ${mode === 'insert' && booth.duration ? `<div class="booth-progress"><div><i style="animation-duration:${booth.duration}ms;animation-delay:${booth.startedAt - Date.now()}ms"></i></div><span data-booth-left>${boothLeft()}</span></div>` : ''}
+          <p class="booth-next">${esc(next)}</p>
+          ${booth.mode || booth.busy ? `<button class="btn booth-back" data-act="boothReturn" ${disabled}>กลับสัมภาษณ์ทันที</button>` : ''}
+        </section>
+        ${booth.busy ? '<p class="booth-busy" role="status"><i></i>OBS กำลังเตรียมคลิป…</p>' : ''}
+        ${booth.error ? `<p class="small booth-error" role="alert">${esc(booth.error)}</p>` : ''}
+        <section class="booth-section" aria-labelledby="boothModes"><h3 id="boothModes">โหมด</h3>
+          <div class="scene-grid booth-modes">
+            ${tile('boothTalk', 'สัมภาษณ์', 'กล้องเต็มจอ · ไมค์เปิด', mode === 'interview', disabled || (safe || mode === 'interview' ? 'disabled' : ''))}
+            ${tile('boothLoop', 'วนคลิป', loop.length ? `จอใหญ่ · ${loop.length} คลิป · ไมค์พัก` : 'ยังไม่มีคลิปในคิว', mode === 'loop', blocked || (!loop.length || mode === 'loop' ? 'disabled' : ''))}
+          </div></section>
+        <section class="booth-section" aria-labelledby="boothInserts"><div class="booth-section-head"><h3 id="boothInserts">คลิปแทรก</h3><span>เล่น 1 รอบ แล้วกลับสัมภาษณ์เอง</span></div>
+          ${inserts.length ? `<div class="booth-clips">${inserts.map((c) => {
+            const on = booth.mode === 'insert' && booth.file === c.file;
+            return `<button class="booth-clip ${on ? 'on' : ''}" data-act="boothInsert" data-v="${esc(c.file)}" ${blocked || (on ? 'disabled' : '')}>
+              <span class="play" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4l13 8-13 8V4z"/></svg></span>
+              <span class="t"><b>${esc(clipTitle(c))}</b><span>${on ? 'กำลังเล่นบนจอ' : 'แตะเพื่อเล่น'}</span></span></button>`;
+          }).join('')}</div>` : '<p class="empty">ยังไม่มีคลิปแทรก · เลือกได้ในตั้งค่าบูธ</p>'}</section>
+        <button class="booth-setup-row" data-act="boothSetup"><span class="t"><b>ตั้งค่าบูธ</b><span>คลิป · โลโก้ Partner · ชื่องาน · จอใหญ่</span></span>${boothReady(left)}<span class="go" aria-hidden="true">›</span></button>
+      </div>`;
+  }
+
+  function boothSetup(disabled) {
+    const { sb, catalog, loop, sponsor, steps, left } = boothState();
+    const clips = [...catalog.values()];
+    const head = (done, n, title, hint, optional) => `<div class="booth-step-head"><span class="booth-num ${done ? 'done' : ''}" aria-hidden="true">${done ? '✓' : n}</span>
+      <span class="t"><b>${title}${optional ? ' <span class="chip gray">ถ้ามี</span>' : ''}</b><span>${hint}</span></span></div>`;
+    const partners = S.show.partners.filter((p) => p.on && p.logo);
+    const busy = S.live.booth?.busy || S.live.booth?.mode;
+    const location = String(sb.location || '').trim();
+    return `
+      <div class="booth-controls booth-setup">
+        <div class="booth-setup-top"><button class="btn ghost" data-act="boothSetup">‹ กลับหน้าคุมบูธ</button>${boothReady(left)}</div>
+        <p class="small muted">ทำครั้งเดียวก่อนเริ่มงาน ครบ 3 ขั้นแรกแล้วกลับไปหน้าคุมบูธได้เลย</p>
+        <section class="booth-step">
+          ${head(steps[0], 1, 'คลิป', 'เลือกว่าแต่ละคลิปใช้ วนบนจอใหญ่ หรือ แทรกระหว่างสัมภาษณ์')}
+          ${clips.length ? `<ul class="booth-clip-list">${clips.map((c) => `<li><span class="name">${esc(clipTitle(c))}</span>
+            ${[['loop', 'วน'], ['inserts', 'แทรก']].map(([list, label]) => `<button type="button" class="btn ghost booth-pick" data-act="boothClip" data-v="${esc(c.file)}" data-list="${list}" aria-pressed="${sb[list].includes(c.file)}">${label}</button>`).join('')}</li>`).join('')}</ul>` : ''}
+          <button class="btn ghost booth-add" data-act="pickWaitingClip" data-v="booth" ${ui.waitingClipProgress || offline ? 'disabled' : ''}>${ui.waitingClipProgress || '+ เพิ่มคลิป (MP4 / WebM)'}</button>
+          ${loop.length > 1 ? `<div class="field"><span>ลำดับคิววน · ลากหรือกด ขึ้น / ลง</span><ol class="list booth-queue">${loop.map((clip, i) => `<li class="row" data-booth-order="${esc(clip.file)}" draggable="true">
+            <span class="waiting-clip-name">${esc(clipTitle(clip))}</span>
+            <button class="btn ghost" data-act="boothOrder" data-v="${esc(clip.file)}" data-dir="-1" aria-label="เลื่อน ${esc(clipTitle(clip))} ขึ้น" ${i === 0 ? 'disabled' : ''}>ขึ้น</button>
+            <button class="btn ghost" data-act="boothOrder" data-v="${esc(clip.file)}" data-dir="1" aria-label="เลื่อน ${esc(clipTitle(clip))} ลง" ${i === loop.length - 1 ? 'disabled' : ''}>ลง</button>
+          </li>`).join('')}</ol></div>` : ''}
+        </section>
+        <section class="booth-step">
+          ${head(steps[1], 2, 'โลโก้ Partner คู่กับ Iconnex', 'ขึ้นมุมซ้ายบนทุกฉากบูธ และใน Logo Wipe')}
+          ${partners.length ? `<div class="booth-picks" role="group" aria-label="โลโก้ Partner">${[{ id: '', name: 'ไม่ใส่' }, ...partners].map((p) => `<button type="button" class="btn ghost booth-pick" data-act="boothSponsorPick" data-v="${esc(p.id)}" aria-pressed="${p.id === (sponsor?.id || '')}">${esc(p.name)}</button>`).join('')}</div>`
+            : '<p class="empty">ยังไม่มี Partner ที่มีโลโก้ · เพิ่มในแท็บ Partner</p>'}
+          <div class="booth-preview"><span>ตัวอย่างบนจอ</span><div class="booth-preview-frame"><div class="booth-pill"><img src="/brand/mark-white.png" alt=""><img class="word" src="/brand/wordmark-white.png" alt="Iconnex World">${sponsor ? `<span class="sponsor"><img src="/media/partners/${esc(sponsor.logo)}" alt="${esc(sponsor.name)}"></span>` : ''}</div></div></div>
+        </section>
+        <section class="booth-step">
+          ${head(steps[2], 3, 'ชื่องานและบูธ', 'ขึ้นข้างป้าย LIVE แทนนาฬิกา')}
+          <label class="field"><span>ข้อความ</span><input type="text" id="boothLocation" maxlength="80" value="${esc(sb.location || '')}" placeholder="เช่น สดจากบูธ A12 · THAIFEX 2026"></label>
+          <div class="booth-preview"><span>ตัวอย่างบนจอ</span><div class="booth-preview-frame right"><div class="booth-badge"><span class="live"><i></i>LIVE</span><span class="loc">${location ? esc(location) : 'นาฬิกา'}</span></div></div></div>
+        </section>
+        <section class="booth-step">
+          ${head(!!ui.boothScreen, 4, 'จอใหญ่หน้างาน', 'จอที่ต่อกับเครื่อง OBS แสดงภาพเดียวกับไลฟ์', true)}
+          ${ui.boothDisplays ? ui.boothDisplays.length ? `<div class="booth-picks">${ui.boothDisplays.map((m) => {
+            const label = `${m.monitorName} · ${m.monitorWidth}×${m.monitorHeight}`;
+            return `<button type="button" class="btn ghost booth-pick" data-act="boothScreen" data-v="${esc(m.monitorIndex)}" data-label="${esc(label)}" aria-pressed="${ui.boothScreen === label}" ${disabled}>${esc(label)}</button>`;
+          }).join('')}</div>${ui.boothScreen ? `<p class="small muted">เปิดภาพ Program บน ${esc(ui.boothScreen)} แล้ว · ปิดได้จากหน้าต่างนั้นใน OBS</p>` : ''}`
+            : '<p class="empty">OBS ไม่เห็นจอ · ต่อจอแล้วกด ค้นหาจออีกครั้ง</p>' : ''}
+          <button class="btn ghost" data-act="boothDisplays" ${disabled}>${ui.boothDisplays ? 'ค้นหาจออีกครั้ง' : 'ค้นหาจอที่ต่อกับ OBS'}</button>
+          <button class="ov-row" data-act="boothMonitor" aria-pressed="${!!S.station.boothMonitor}" ${busy ? 'disabled' : ''}><span>เสียงคลิปออกลำโพงบูธ<small>เลือก Monitoring Device ใน OBS ก่อนเปิด</small></span>${sw(S.station.boothMonitor)}</button>
+        </section>
+        <button class="btn booth-done" data-act="boothSetup">${left ? 'ไปหน้าคุมบูธ (ทำต่อทีหลังได้)' : 'เสร็จแล้ว · ไปหน้าคุมบูธ'}</button>
       </div>`;
   }
 
@@ -719,11 +812,9 @@
     const i = S.show.info;
     const promo = ui.qrDraft || { url: i.promoUrl, caption: i.promoCaption };
     const clips = S.show.waitingClips || [];
-    const booth = S.show.booth || { loop: [], inserts: [], sponsorId: '' };
-    const loop = booth.loop.map((file) => clips.find((clip) => clip.file === file)).filter(Boolean);
     const clipRows = clips.map((clip) => `<li class="clip-library-row">
       <span class="waiting-clip-name">${esc(clip.name)}</span>
-      <div class="row booth-clip-actions">${[['waiting', 'หน้ารอ', clip.waiting !== false], ['loop', 'วนคลิปบูธ', booth.loop.includes(clip.file)], ['inserts', 'คลิปแทรก', booth.inserts.includes(clip.file)]]
+      <div class="row booth-clip-actions">${[['waiting', 'หน้ารอ', clip.waiting !== false]]
         .map(([list, label, on]) => `<button type="button" class="btn ghost" data-act="boothClip" data-v="${esc(clip.file)}" data-list="${list}" aria-pressed="${on}">${label}</button>`).join('')}
         <button class="btn ghost" data-act="deleteWaitingClip" data-v="${esc(clip.file)}" aria-label="เอา ${esc(clip.name)} ออกจากคลัง" ${ui.waitingClipProgress || offline ? 'disabled' : ''}>เอาออก</button>
       </div>
@@ -759,24 +850,14 @@
         <label class="field"><span class="lbl"><b>สไลด์เพิ่มเติม</b><span class="chip">Waiting</span></span>
         <textarea data-info="waitingSlides" rows="4" maxlength="2400" placeholder="ช่วงถาม–ตอบ | ส่งคำถามไว้ในคอมเมนต์">${esc(i.waitingSlides)}</textarea>
         <span class="small muted">หนึ่งสไลด์ต่อบรรทัด ใช้ | คั่นหัวข้อกับรายละเอียด</span></label>
-        </div><div class="group" id="boothSettings"><h3>คลังคลิปและโหมดบูธ</h3>
+        </div><div class="group" id="boothSettings"><h3>คลังคลิป</h3>
         <div class="field">
         <div class="row waiting-clip-actions"><button class="btn ghost" data-act="pickWaitingClip" data-v="waiting" ${ui.waitingClipProgress || offline ? 'disabled' : ''}>เพิ่มคลิปหน้ารอ</button>
         <button class="btn" data-act="pickWaitingClip" data-v="booth" ${ui.waitingClipProgress || offline ? 'disabled' : ''}>${ui.waitingClipProgress || 'เพิ่มคลิปเข้าคลัง'}</button>
         <input id="waitingClipFile" type="file" accept="video/mp4,video/webm,.mp4,.webm" multiple hidden></div>
-        <span>เลือก MP4 หรือ WebM แล้วกำหนดว่าคลิปใช้กับหน้ารอ คิววน หรือปุ่มแทรก</span>
+        <span>เลือก MP4 หรือ WebM · ใช้กับหน้ารอ หรือเลือกใช้เป็นคลิปบูธ</span>
         ${clipRows ? `<ol class="list waiting-clip-list">${clipRows}</ol>` : ''}</div>
-        <label class="field"><span>ชื่องานและบูธ · แสดงข้าง LIVE แทนนาฬิกา</span><input type="text" id="boothLocation" maxlength="80" value="${esc(booth.location || '')}" placeholder="เช่น สดจากบูธ A12 · THAIFEX 2026"></label>
-        <label class="field"><span>โลโก้ Partner คู่กับ Iconnex · ฉากสัมภาษณ์ คลิปบูธ และ Logo Wipe</span><select id="boothSponsor">
-          <option value="">เลือก Partner</option>
-          ${S.show.partners.filter((p) => p.on && p.logo).map((p) => `<option value="${esc(p.id)}" ${p.id === booth.sponsorId ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}
-        </select></label>
-        <button class="ov-row" data-act="boothMonitor" aria-pressed="${!!S.station.boothMonitor}" ${L.booth?.busy || L.booth?.mode ? 'disabled' : ''}><span>เสียงคลิปออกลำโพงหน้างาน<small>เลือกอุปกรณ์ Monitoring Device ใน OBS ก่อนเปิด</small></span>${sw(S.station.boothMonitor)}</button>
-        ${loop.length ? `<div class="field"><span>คิววนคลิปบูธ</span><ol class="list booth-queue">${loop.map((clip, i) => `<li class="row" data-booth-order="${esc(clip.file)}" draggable="true">
-          <span class="waiting-clip-name">${esc(clip.name)}</span>
-          <button class="btn ghost" data-act="boothOrder" data-v="${esc(clip.file)}" data-dir="-1" aria-label="เลื่อน ${esc(clip.name)} ขึ้น" ${i === 0 ? 'disabled' : ''}>ขึ้น</button>
-          <button class="btn ghost" data-act="boothOrder" data-v="${esc(clip.file)}" data-dir="1" aria-label="เลื่อน ${esc(clip.name)} ลง" ${i === loop.length - 1 ? 'disabled' : ''}>ลง</button>
-        </li>`).join('')}</ol></div>` : ''}
+        <button class="btn ghost" data-act="boothSettings">ตั้งค่าโหมดบูธ · คลิปวน คลิปแทรก โลโก้ Partner ชื่องาน</button>
         </div>
         <div class="group"><h3>ระหว่างไลฟ์</h3>
         ${f('ticker', 'ข้อความอัปเดต (Ticker)', ['ทุก Scene ที่เปิด Ticker'], 'หลายข้อความคั่นด้วย | จะขึ้นทีละข้อความ')}
@@ -1027,11 +1108,29 @@
         localStorage.setItem('ix-booth', ui.booth ? '1' : '0');
         break;
       case 'boothSettings':
-        ui.tab = 'info';
-        ui.ptab = 'more';
+        ui.tab = 'live';
+        ui.ptab = 'scene';
+        ui.booth = true;
+        ui.boothSetup = true;
+        localStorage.setItem('ix-booth', '1');
         onTab();
         render();
-        $('boothSettings')?.scrollIntoView({ block: 'start' });
+        $('sceneControls')?.scrollIntoView({ block: 'start' });
+        break;
+      case 'boothSetup':
+        ui.boothSetup = !ui.boothSetup;
+        if (ui.boothSetup && !ui.boothDisplays && connected()) {
+          api('/api/booth-displays').then((r) => { ui.boothDisplays = r.monitors; render(); }, () => {});
+        }
+        break;
+      case 'boothSponsorPick':
+        act('boothSponsor', { id: v });
+        break;
+      case 'boothScreen':
+        if (await act('boothProjector', { monitorIndex: Number(v) })) {
+          ui.boothScreen = b.dataset.label;
+          toast('เปิดภาพ Program บนจอที่เลือกแล้ว');
+        }
         break;
       case 'boothLoop':
       case 'boothTalk':
@@ -1245,16 +1344,6 @@
   });
   document.addEventListener('submit', async (e) => {
     const form = e.target;
-    if (form.id === 'boothProjector') {
-      e.preventDefault();
-      if (!form.elements.display.value) return;
-      const button = form.querySelector('[type="submit"]');
-      button.disabled = true;
-      const result = await act('boothProjector', { monitorIndex: Number(form.elements.display.value) });
-      button.disabled = false;
-      if (result) toast('เปิดภาพ Program บนจอที่เลือกแล้ว');
-      return;
-    }
     const sceneEdit = form.dataset.sceneEdit;
     if (sceneEdit) {
       e.preventDefault();
@@ -1341,7 +1430,6 @@
   }, true);
   document.addEventListener('change', async (e) => {
     const el = e.target;
-    if (el.id === 'boothSponsor') { await act('boothSponsor', { id: el.value }); return; }
     if (el.id === 'boothLocation') { await act('boothLocation', { text: el.value }); return; }
     if (el.form?.dataset.sceneEdit === 'addSceneSource') {
       ui.customSceneId = el.form.elements.sceneId.value;
@@ -1617,6 +1705,7 @@
       document.querySelectorAll('[data-cd]').forEach((el) => (el.textContent = `${String(Math.floor(left / 60)).padStart(2, '0')}:${String(left % 60).padStart(2, '0')}`));
     }
     if (S.live.lowerThird.speakerId && S.live.lowerThird.until < Date.now()) render();
+    document.querySelectorAll('[data-booth-left]').forEach((el) => (el.textContent = boothLeft()));
   }, 500);
 
   // ---------- live connection ----------

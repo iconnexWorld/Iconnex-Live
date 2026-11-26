@@ -8,6 +8,9 @@ import { isLocalHost } from './net.js';
 const PLAYING = 'OBS_MEDIA_STATE_PLAYING';
 const ENDED = new Set(['OBS_MEDIA_STATE_ENDED', 'OBS_MEDIA_STATE_STOPPED', 'OBS_MEDIA_STATE_ERROR']);
 const MONITOR_NONE = 'OBS_MONITORING_TYPE_NONE';
+const STALL_MS = 2500;
+const KICK_AFTER_MS = 900; // poll runs every second
+const KICK_BEFORE_MS = 1000;
 const MONITOR_AND_OUTPUT = 'OBS_MONITORING_TYPE_MONITOR_AND_OUTPUT';
 
 export class BoothPlayback {
@@ -30,6 +33,9 @@ export class BoothPlayback {
       busy: this.busy,
       mode: active?.mode ?? null,
       name: active?.clip.name ?? '',
+      file: active?.clip.file ?? '',
+      startedAt: active?.startedAt ?? 0,
+      duration: active?.duration ?? 0,
       error: this.error
     };
   }
@@ -128,11 +134,12 @@ export class BoothPlayback {
     ))) throw new Error('ปิด Audio Monitoring ของแชนเนลอื่นก่อนส่งเสียงคลิปเข้าลำโพงบูธ');
     await this.call('SetInputAudioMonitorType', { inputName: deck.input, monitorType: pa ? MONITOR_AND_OUTPUT : MONITOR_NONE });
     await this.call('TriggerMediaInputAction', { inputName: deck.input, mediaAction: 'OBS_WEBSOCKET_MEDIA_INPUT_ACTION_RESTART' });
+    // The cursor holds its first frame until the deck scene is on air, so >0 is "ready".
     const deadline = Date.now() + 3000;
     while (Date.now() < deadline) {
       this.check(ticket);
       const { mediaState, mediaCursor, mediaDuration } = await this.status(deck);
-      if (mediaState === PLAYING && mediaCursor > 0) return { startedAt: Date.now() - mediaCursor, duration: mediaDuration > 0 ? mediaDuration : 0 };
+      if (mediaState === PLAYING && mediaCursor > 0) return { startedAt: Date.now() - mediaCursor, duration: mediaDuration > 0 ? mediaDuration : 0, cursor: mediaCursor, movedAt: Date.now() };
       if (mediaState === 'OBS_MEDIA_STATE_ERROR') break;
       await wait(75);
     }
@@ -267,8 +274,28 @@ export class BoothPlayback {
     this.polling = true;
     const active = this.current;
     try {
-      const { mediaState } = await this.status(active.deck);
-      if (this.current !== active || this.busy || !ENDED.has(mediaState)) return;
+      const { mediaState, mediaCursor } = await this.status(active.deck);
+      if (this.current !== active || this.busy) return;
+      if (!ENDED.has(mediaState)) {
+        // OBS sometimes leaves a clip frozen on its first frame after the cut: restart it once.
+        // Frozen later on, a still frame would stay on air: move on after 2.5 s.
+        if (mediaState !== PLAYING || mediaCursor !== active.cursor) {
+          active.cursor = mediaCursor;
+          active.movedAt = Date.now();
+          return;
+        }
+        const still = Date.now() - (active.movedAt ?? Date.now());
+        if (!active.kicked && mediaCursor < KICK_BEFORE_MS && still >= KICK_AFTER_MS) {
+          active.kicked = true;
+          active.movedAt = active.startedAt = Date.now();
+          await this.call('TriggerMediaInputAction', { inputName: active.deck.input, mediaAction: 'OBS_WEBSOCKET_MEDIA_INPUT_ACTION_RESTART' });
+          this.changed();
+          return;
+        }
+        if (still < STALL_MS) return;
+        this.error = `คลิปค้างใน OBS · ข้าม ${active.clip.name}`;
+        this.changed();
+      }
       if (active.mode === 'loop') await this.start('loop', null, true);
       else await this.returnFrom(active);
     } catch (error) {
