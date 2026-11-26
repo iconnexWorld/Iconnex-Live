@@ -12,13 +12,16 @@ function discard(file) {
   if (FILE.test(file)) return rm(path.join(DIR, file), { force: true }).catch(() => {});
 }
 
-function savePlaylist(store, clips) {
+function savePlaylist(store, clips, booth = store.show.booth) {
   const previous = store.show.waitingClips;
+  const previousBooth = store.show.booth;
   store.show.waitingClips = clips;
+  if (booth) store.show.booth = booth;
   try {
     store.saveShow();
   } catch (error) {
     store.show.waitingClips = previous;
+    store.show.booth = previousBooth;
     throw error;
   }
 }
@@ -26,12 +29,14 @@ function savePlaylist(store, clips) {
 export function removeWaitingClip(store, file) {
   const clips = store.show.waitingClips;
   if (!clips.some((clip) => clip.file === file)) return false;
-  savePlaylist(store, clips.filter((clip) => clip.file !== file));
+  const booth = store.show.booth;
+  const next = booth && { ...booth, loop: booth.loop.filter((name) => name !== file), inserts: booth.inserts.filter((name) => name !== file) };
+  savePlaylist(store, clips.filter((clip) => clip.file !== file), next);
   discard(file);
   return true;
 }
 
-export async function uploadWaitingClip(req, store) {
+export async function uploadWaitingClip(req, store, waiting = true) {
   const filename = decodeURIComponent(req.headers['x-ix-filename'] || '');
   const ext = path.extname(filename).slice(1).toLowerCase();
   if (!Object.hasOwn(TYPES, ext)) throw new Error('รองรับคลิป MP4 หรือ WebM');
@@ -51,7 +56,8 @@ export async function uploadWaitingClip(req, store) {
     }
     const valid = ext === 'mp4' ? buffer.toString('ascii', 4) === 'ftyp' : buffer.readUInt32BE(0) === 0x1a45dfa3;
     if (!valid) throw new Error('ไฟล์นี้ไม่ใช่คลิป MP4 หรือ WebM ที่รองรับ');
-    savePlaylist(store, [...store.show.waitingClips, { file, name: filename.slice(0, 240) }]);
+    const clip = { file, name: filename.slice(0, 240), ...(waiting ? {} : { waiting: false }) };
+    savePlaylist(store, [...store.show.waitingClips, clip]);
   } catch (error) {
     await discard(file);
     if (error.code === 'ENOSPC') throw new Error('พื้นที่เก็บคลิปบนเครื่อง OBS ไม่พอ');

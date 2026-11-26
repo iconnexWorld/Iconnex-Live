@@ -122,6 +122,15 @@
 - ทดสอบแล้วเจอบั๊ก 2 ตัว แก้แล้ว: โลโก้ SVG ที่มีแค่ viewBox หายจากแถบ Partner หน้า Starting Soon (`.plogo img` ใช้ height แทน max-height) · Export ที่มีไฟล์ > 10 ไฟล์เตือน MaxListeners และค้างถ้าผู้ใช้ยกเลิกดาวน์โหลด (`send()` ใน show-package.js)
 - CSS ก๊อปเข้า `dist/IconnexLive/public` แล้ว แต่ exe ยังเป็นตัวก่อนแก้ show-package.js → build ใหม่ตอนปิด exe
 
+## รอบฉากบูธ (2026-11-26 ค่ำ)
+
+- ดีไซน์ 4 ฉากบูธอยู่ใน Claude Design canvas แถว “โหมดออกบูธ” (ลิงก์ด้านล่าง)
+- ฉาก `IX · Booth A/B` มี Browser Source เดียวกันชื่อ `IX Overlay · Booth` (`?scene=booth`) ซึ่ง `prepareBooth()` วางทับคลิป และวาง `IX Transition` ไว้บนสุด · overlay อ่าน `live.booth` จาก `BoothPlayback.onAir()` (`current ?? cueing` ที่ตั้งค่าไว้ก่อนตัดภาพ ฉากจึงขึ้นพร้อมภาพ) แสดง insert = โลโก้คู่ + LIVE + การ์ดชื่อคลิป/เวลาที่เหลือ/แถบเวลา (`startedAt`/`duration` จาก `GetMediaInputStatus`), loop = โลโก้คู่เล็กมุมขวาล่าง
+- `show.booth.location` (action `boothLocation`) แสดงแทนนาฬิกาในป้าย LIVE ของ Main/Talk/คลิปแทรก · ปุ่ม สัมภาษณ์ = Main (เดิม Talk) และฉากที่กลับไปเมื่อเริ่มจากฉากบูธก็เป็น Main
+- Logo Wipe มีโลโก้ Partner ของบูธ (`setSponsor` ใน `public/shared/wipe.js`) · booth `cut(name, wipe)` เรียก `live.startWipe()` เฉพาะสัมภาษณ์ ↔ คลิป ส่วนคลิป → คลิปตัดทันที
+- ทดสอบใน OBS 33.0.3 จริงแล้ว (ใช้ข้อมูล scratch, คลิป Sintel/Big Buck Bunny): wipe ปิดจอตอนตัด, การ์ดคลิป, โลโก้มุมขวาล่างตอนวนคลิป, คลิปจบแล้วกลับ Main เอง · ยังไม่ทดสอบ: กล้องจริง, เปิดเสียงคลิปออกลำโพงบูธ
+- ข้อจำกัดที่พบ: ถ้ารีสตาร์ทเซิร์ฟเวอร์ระหว่างเล่นคลิปบูธ Program จะค้างที่ฉาก Booth (สถานะคลิปหาย) ต้องกด สัมภาษณ์ เอง
+
 ## งานที่เหลือ (เรียงตามความสำคัญ)
 
 1. ทดสอบกับอุปกรณ์จริง: Safe mode, mute, มิเตอร์เสียง, Studio Mode/TAKE, อัดวิดีโอ (และสตรีมจริงเมื่อผู้ใช้พร้อม)

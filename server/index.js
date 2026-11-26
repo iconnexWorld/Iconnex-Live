@@ -32,6 +32,7 @@ const hub = new Hub();
 let port = store.station.httpPort;
 let shuttingDown = false;
 let activeUploads = 0;
+let importingShow = false;
 
 // Overlays must be reachable from wherever OBS runs.
 function overlayBase() {
@@ -40,7 +41,8 @@ function overlayBase() {
 }
 const urls = {
   overlay: (sceneId) => `${overlayBase()}/overlay/?scene=${sceneId}&k=${store.station.overlayKey}`,
-  transition: () => `${overlayBase()}/overlay/?scene=transition&k=${store.station.overlayKey}`
+  transition: () => `${overlayBase()}/overlay/?scene=transition&k=${store.station.overlayKey}`,
+  clip: (file) => `${overlayBase()}/media/waiting/${encodeURIComponent(file)}?k=${store.station.overlayKey}`
 };
 
 const live = new Live({ store, obs, hub, urls });
@@ -125,25 +127,29 @@ async function pairing() {
   return out;
 }
 
-let shotCache = { scene: null, at: 0, buf: null };
-let shotPending = null;
-async function programShot() {
-  if (!obs.status.connected) return null;
-  if (live.programChange || Date.now() < live.wipeUntil) return null;
-  const sceneName = live.state.programName;
-  if (!sceneName) return null;
-  if (shotCache.scene === sceneName && Date.now() - shotCache.at < 950) return shotCache.buf;
-  if (!shotPending) {
-    shotPending = obs.call('GetSourceScreenshot', { sourceName: sceneName, imageFormat: 'jpg', imageWidth: 640, imageCompressionQuality: 60 })
-      .then(({ imageData }) => {
-        if (sceneName !== live.state.programName || live.programChange || Date.now() < live.wipeUntil) return null;
-        const buf = Buffer.from(imageData.split(',')[1], 'base64');
-        shotCache = { scene: sceneName, at: Date.now(), buf };
-        return buf;
-      })
-      .finally(() => { shotPending = null; });
-  }
-  return shotPending;
+const shots = { program: {}, preview: {} };
+async function sceneShot(slot, expected) {
+  const scene = () => {
+    if (!obs.status.connected || !live.state.installed || live.programChange || Date.now() < live.wipeUntil) return null;
+    if (slot === 'preview') return live.state.studio ? live.state.previewName : null;
+    return live.state.programName;
+  };
+  const name = scene();
+  if (!name || (slot === 'preview' && expected !== name)) return null;
+  const cached = shots[slot];
+  if (cached.name === name && Date.now() - cached.at < 950) return cached.buf;
+  if (cached.pending) return cached.pendingName === name ? cached.pending : null;
+  cached.pendingName = name;
+  cached.pending = obs.call('GetSourceScreenshot', { sourceName: name, imageFormat: 'jpg', imageWidth: 640, imageCompressionQuality: 60 }, 1100)
+    .then(({ imageData }) => {
+      if (name !== scene()) return null;
+      const buf = Buffer.from(imageData.split(',')[1], 'base64');
+      Object.assign(cached, { name, at: Date.now(), buf });
+      return buf;
+    })
+    .catch(() => null)
+    .finally(() => { cached.pending = null; });
+  return cached.pending;
 }
 
 // ---------- routes ----------
@@ -216,6 +222,7 @@ async function handle(req, res) {
     if (p === '/api/shutdown' && req.method === 'POST') {
       if (live.state.install.running) return sendJson(res, 409, { error: 'รอให้ติดตั้ง Scene เสร็จก่อนปิดโปรแกรม' });
       if (live.programChange || live.safeChange) return sendJson(res, 409, { error: 'รอให้เปลี่ยน Scene เสร็จก่อนปิดโปรแกรม' });
+      if (live.booth.busy || live.booth.current) return sendJson(res, 409, { error: 'กลับจากคลิปบูธก่อนปิดโปรแกรม' });
       if (activeUploads) return sendJson(res, 409, { error: 'รอให้อัปโหลดคลิปเสร็จก่อนปิดโปรแกรม' });
       store.saveShow();
       shuttingDown = true;
@@ -231,30 +238,48 @@ async function handle(req, res) {
     if (p === '/api/action' && req.method === 'POST') {
       const action = await readJson(req);
       if (typeof action?.type !== 'string') return sendJson(res, 400, { error: 'คำสั่งไม่ถูกต้อง' });
+      if (importingShow && (action.type === 'loadDemoShow' || (action.on && ['stream', 'record'].includes(action.type)))) {
+        return sendJson(res, 409, { error: 'รอให้นำเข้า Show Package เสร็จก่อน' });
+      }
       const result = await live.action(action);
-      return sendJson(res, 200, result?.id ? { ok: true, id: result.id } : { ok: true });
+      const data = { ok: true };
+      if (result?.id) data.id = result.id;
+      if (typeof result?.sourceHidden === 'boolean') data.sourceHidden = result.sourceHidden;
+      return sendJson(res, 200, data);
     }
     if (p === '/api/waiting-clip' && req.method === 'PUT') {
       activeUploads++;
-      try { await uploadWaitingClip(req, store); }
+      try { await uploadWaitingClip(req, store, url.searchParams.get('use') !== 'booth'); }
       finally { activeUploads--; }
       hub.changed();
       return sendJson(res, 200, { ok: true });
     }
     if (p === '/api/show-package' && req.method === 'GET') return await exportPackage(res, store);
     if (p === '/api/show-package' && req.method === 'PUT') {
-      try { live.assertCanReplaceShow('นำเข้า Show Package'); }
+      const assertCanImport = () => live.assertCanReplaceShow('นำเข้า Show Package');
+      try {
+        if (importingShow) throw Object.assign(new Error('กำลังนำเข้า Show Package อยู่'), { statusCode: 409 });
+        assertCanImport();
+      }
       catch (error) { req.resume(); throw error; }
+      importingShow = true;
       activeUploads++;
       let result;
-      try { result = await importPackage(req, store); }
-      finally { activeUploads--; }
-      await live.showReplaced();
+      try {
+        result = await importPackage(req, store, assertCanImport);
+        await live.showReplaced();
+      } finally {
+        activeUploads--;
+        importingShow = false;
+      }
       hub.changed();
       return sendJson(res, 200, { ok: true, ...result });
     }
     const waitingClip = p.match(/^\/api\/waiting-clip\/([\w.-]+)$/);
     if (waitingClip && req.method === 'DELETE') {
+      if (live.booth.busy || live.booth.current?.clip.file === waitingClip[1]) {
+        return sendJson(res, 409, { error: 'รอให้คลิปหยุดเล่นก่อนลบ' });
+      }
       if (!removeWaitingClip(store, waitingClip[1])) return sendJson(res, 404, { error: 'ไม่พบคลิปนี้' });
       hub.changed();
       return sendJson(res, 200, { ok: true });
@@ -266,6 +291,7 @@ async function handle(req, res) {
       return sendJson(res, 200, { token: t });
     }
     if (p === '/api/obs' && req.method === 'POST') {
+      if (live.booth.busy || live.booth.current) return sendJson(res, 409, { error: 'กลับจากคลิปบูธก่อนเปลี่ยนการเชื่อมต่อ OBS' });
       const b = await readJson(req);
       const previous = store.station.obs;
       const o = { ...previous };
@@ -288,12 +314,17 @@ async function handle(req, res) {
     }
     if (p === '/api/install' && req.method === 'POST') {
       if (!obs.status.connected) return sendJson(res, 409, { error: 'เชื่อมต่อ OBS ก่อนติดตั้ง Scene' });
-      if (live.state.install.running || live.programChange || live.safeChange || live.deviceChange) return sendJson(res, 409, { error: 'รอให้ OBS ทำงานปัจจุบันเสร็จก่อนติดตั้ง Scene' });
+      if (importingShow) return sendJson(res, 409, { error: 'รอให้นำเข้า Show Package เสร็จก่อน' });
+      if (live.state.install.running || live.programChange || live.safeChange || live.deviceChange || live.sceneEditing || live.booth.busy || live.booth.current) return sendJson(res, 409, { error: 'รอให้ OBS ทำงานปัจจุบันเสร็จก่อนติดตั้ง Scene' });
       if (live.state.stream.active || live.state.record.active) return sendJson(res, 409, { error: 'หยุดไลฟ์หรือบันทึกก่อนติดตั้ง Scene' });
       live.install().catch((e) => console.warn('[install]', e.message));
       return sendJson(res, 202, { ok: true });
     }
     if (p === '/api/devices' && req.method === 'GET') return sendJson(res, 200, await live.installer.listDevices());
+    if (p === '/api/booth-displays' && req.method === 'GET') {
+      const { monitors } = await obs.call('GetMonitorList');
+      return sendJson(res, 200, { monitors });
+    }
     // Small preview of one IX camera or screen for the Devices page.
     if (p === '/api/source.jpg' && req.method === 'GET') {
       const name = url.searchParams.get('name') || '';
@@ -308,8 +339,8 @@ async function handle(req, res) {
       }
     }
     if (p === '/api/preflight' && req.method === 'GET') return sendJson(res, 200, { checks: await live.preflight() });
-    if (p === '/api/program.jpg' && req.method === 'GET') {
-      const buf = await programShot();
+    if ((p === '/api/program.jpg' || p === '/api/preview.jpg') && req.method === 'GET') {
+      const buf = await sceneShot(p === '/api/preview.jpg' ? 'preview' : 'program', url.searchParams.get('scene'));
       if (!buf) return res.writeHead(204, { 'Cache-Control': 'no-store' }).end();
       res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store' });
       return res.end(buf);

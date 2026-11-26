@@ -3,14 +3,21 @@ function mountLogoWipe(container) {
   const layer = document.createElement('div');
   layer.className = 'ix-wipe';
   layer.setAttribute('aria-hidden', 'true');
-  layer.innerHTML = '<div class="w1"></div><div class="w2"><img class="mark" src="/brand/mark-white.png" alt=""><img class="word" src="/brand/wordmark-white.png" alt=""></div>';
+  layer.innerHTML = '<div class="w1"></div><div class="w2"><img class="mark" src="/brand/mark-white.png" alt=""><img class="word" src="/brand/wordmark-white.png" alt=""><div class="sponsor"><img alt=""></div></div>';
+  layer.querySelector('.sponsor').hidden = true;
   container.appendChild(layer);
   layer.addEventListener('animationend', (event) => {
     if (event.animationName === 'ix-wipe-w1') layer.classList.remove('play');
   });
 
   let playId = 0;
+  const sponsor = layer.querySelector('.sponsor');
   return {
+    // Booth Partner logo under ours ('' hides it).
+    setSponsor(src) {
+      sponsor.hidden = !src;
+      if (src && sponsor.firstChild.getAttribute('src') !== src) sponsor.firstChild.src = src;
+    },
     async play(blue, holdCover) {
       const id = ++playId;
       if (blue) layer.style.setProperty('--blue', blue);

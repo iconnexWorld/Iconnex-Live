@@ -184,14 +184,23 @@ async function entryJson(file, e) {
  * Replace the show with an uploaded package. Media already on this machine (same file name)
  * is kept as is; the old show.json is backed up by store.replaceShow.
  */
-export async function importPackage(req, store) {
+export async function importPackage(req, store, beforeCommit = () => {}) {
   if (Number(req.headers['content-length']) > MAX_ZIP) { req.resume(); throw tooLarge(); }
   const id = randomUUID();
   const zip = path.join(DATA_DIR, `import-${id}.zip`);
   const staging = path.join(DATA_DIR, `import-${id}`);
+  const installedFiles = [];
+  let committed = false;
   try {
     req.setTimeout(120000, () => req.destroy());
-    await pipeline(req, fs.createWriteStream(zip, { flags: 'wx' }));
+    await pipeline(req, async function* (chunks) {
+      let bytes = 0;
+      for await (const chunk of chunks) {
+        bytes += chunk.length;
+        if (bytes > MAX_ZIP) throw tooLarge();
+        yield chunk;
+      }
+    }, fs.createWriteStream(zip, { flags: 'wx' }));
     const entries = await readZip(zip);
     // Accept a package someone unzipped and zipped again inside a folder.
     const manifest = entries.find((e) => e.name === MANIFEST || e.name.endsWith('/' + MANIFEST));
@@ -207,6 +216,7 @@ export async function importPackage(req, store) {
 
     await mkdir(staging);
     for (const key of ['partners', 'waitingClips']) {
+      if (show[key] != null && !Array.isArray(show[key])) throw notPackage();
       if (Array.isArray(show[key])) show[key] = show[key].filter((x) => x && typeof x === 'object' && !Array.isArray(x));
     }
     const moves = [];
@@ -221,20 +231,27 @@ export async function importPackage(req, store) {
       await pipeline(...entryStream(zip, e), fs.createWriteStream(temp, { flags: 'wx' }));
       moves.push([temp, target]);
     }
+    beforeCommit();
     await mkdir(WAITING_DIR, { recursive: true });
-    for (const [temp, target] of moves) await rename(temp, target);
+    for (const [temp, target] of moves) {
+      await rename(temp, target);
+      installedFiles.push(target);
+    }
 
     // Drop what neither came in the package nor was already here, so nothing on screen points at a missing file.
     if (show.waitingClips) show.waitingClips = show.waitingClips.filter((c) => typeof c.file === 'string' && CLIP_FILE.test(c.file) && fs.existsSync(path.join(WAITING_DIR, c.file)));
     for (const p of show.partners || []) {
       if (typeof p.logo === 'string' && !/^demo-[a-z-]+\.svg$/.test(p.logo) && !(LOGO_FILE.test(p.logo) && fs.existsSync(path.join(PARTNER_DIR, p.logo)))) p.logo = null;
     }
+    beforeCommit();
     store.replaceShow(show, 'import');
+    committed = true;
     return { partners: store.show.partners.length, clips: store.show.waitingClips.length, files: moves.length };
   } catch (error) {
     if (error.code === 'ENOSPC') throw new Error('พื้นที่บนเครื่องไม่พอสำหรับ Show Package');
     throw error;
   } finally {
+    if (!committed) await Promise.all(installedFiles.map((file) => rm(file, { force: true }).catch(() => {})));
     await rm(zip, { force: true }).catch(() => {});
     await rm(staging, { recursive: true, force: true }).catch(() => {});
   }

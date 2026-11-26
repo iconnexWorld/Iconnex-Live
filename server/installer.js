@@ -3,7 +3,7 @@
 // Never touches other scene collections (ADR 0002).
 import fs from 'node:fs';
 import path from 'node:path';
-import { COLLECTION, SCENES, SRC, CANVAS, talkFrames, PRESENTATION, PRES_FULL, PRES_CAM_SCENE, inner } from './scenes.js';
+import { COLLECTION, SCENES, SRC, CANVAS, talkFrames, PRESENTATION, PRES_FULL, PRES_CAM_SCENE, inner, sceneByObsName, BOOTH_DECKS, BOOTH_OVERLAY } from './scenes.js';
 import { MANAGED_INPUT } from './devices.js';
 import { DATA_DIR } from './store.js';
 import { circleMaskPng } from './png.js';
@@ -44,9 +44,10 @@ export const DEVICE_PROP = {
 };
 
 export class Installer {
-  constructor(obs) {
+  constructor(obs, manual = () => false) {
     this.obs = obs;
     this.kinds = null;
+    this.isManual = (name) => manual(name === PRES_CAM_SCENE ? 'presentation' : sceneByObsName(name)?.id);
   }
 
   async kind(type) {
@@ -59,6 +60,32 @@ export class Installer {
   async inputNames() {
     const { inputs } = await this.obs.call('GetInputList');
     return new Map(inputs.map((i) => [i.inputName, i.inputKind]));
+  }
+
+  async prepareBooth(deck, settings, overlayUrl) {
+    const [{ scenes }, existing] = await Promise.all([this.obs.call('GetSceneList'), this.inputNames()]);
+    const kind = await this.kind('media');
+    if (existing.has(deck.input) && existing.get(deck.input) !== kind) {
+      throw new Error(`${deck.input} ต้องเป็น Media Source`);
+    }
+    if (!scenes.some((scene) => scene.sceneName === deck.obs)) {
+      await this.obs.call('CreateScene', { sceneName: deck.obs });
+    }
+    if (existing.has(deck.input)) await this.obs.call('SetInputMute', { inputName: deck.input, inputMuted: true });
+    const ids = await this.ensureInput(deck.input, kind, settings, [deck.obs], existing);
+    await this.obs.call('SetInputMute', { inputName: deck.input, inputMuted: true });
+    await this.place(deck.obs, ids[deck.obs], { x: 0, y: 0, w: CANVAS.w, h: CANVAS.h });
+    // Graphics above the clip, then the Logo Wipe on top so it covers the switch here too.
+    const browser = await this.kind('browser');
+    const overlay = await this.ensureInput(BOOTH_OVERLAY, browser, existing.has(BOOTH_OVERLAY) ? null : browserSettings(overlayUrl), [deck.obs], existing);
+    if (existing.get(BOOTH_OVERLAY) === browser) await this.refreshBrowserUrl(BOOTH_OVERLAY, overlayUrl);
+    await this.place(deck.obs, overlay[deck.obs], { x: 0, y: 0, w: CANVAS.w, h: CANVAS.h });
+    await this.toTop(deck.obs, overlay[deck.obs]);
+    if (existing.get(SRC.transition) === browser) {
+      const wipe = await this.ensureInput(SRC.transition, browser, null, [deck.obs], existing);
+      await this.place(deck.obs, wipe[deck.obs], { x: 0, y: 0, w: CANVAS.w, h: CANVAS.h });
+      await this.toTop(deck.obs, wipe[deck.obs]);
+    }
   }
 
   async itemId(sceneName, sourceName) {
@@ -126,18 +153,22 @@ export class Installer {
     return false;
   }
 
-  async ensureOverlay(scene, url, browser, existing) {
+  async ensureOverlay(scene, url, browser, existing, enable = false) {
     const { id, obs: sceneName } = scene;
     const name = SRC.overlay(id);
     const waiting = id === 'waiting';
     const settings = waiting && existing.has(name) ? null : browserSettings(url);
     const items = await this.ensureInput(name, browser, settings, [sceneName], existing);
     if (waiting) await this.refreshBrowserUrl(name, url);
-    await this.place(sceneName, items[sceneName], { x: 0, y: 0, w: CANVAS.w, h: CANVAS.h });
-    await this.toTop(sceneName, items[sceneName]);
+    const sceneItemId = items[sceneName];
+    await this.place(sceneName, sceneItemId, { x: 0, y: 0, w: CANVAS.w, h: CANVAS.h });
+    await this.toTop(sceneName, sceneItemId);
+    if (enable) await this.obs.call('SetSceneItemEnabled', { sceneName, sceneItemId, sceneItemEnabled: true });
   }
 
   async ensureTransition(url, existing, reinstall = false, scenes = SCENES) {
+    scenes = scenes.filter(({ obs }) => !this.isManual(obs));
+    if (!scenes.length) return false;
     const obs = this.obs;
     const settings = browserSettings(url);
     const inputKind = existing.get(SRC.transition);
@@ -207,25 +238,9 @@ export class Installer {
     const { scenes, currentProgramSceneName } = await obs.call('GetSceneList');
     const have = new Set(scenes.map((s) => s.sceneName));
     for (const s of SCENES) if (!have.has(s.obs)) await obs.call('CreateScene', { sceneName: s.obs });
-    const name = Object.fromEntries(SCENES.map((s) => [s.id, s.obs]));
+    await this.configureScenes(ctx, SCENES, true);
 
-    const existing = await this.inputNames();
-    const browser = await this.kind('browser');
-
-    log('ใส่กล้อง ไมค์ จอแชร์ และแขก');
-    await this.syncDevices(ctx, existing);
-
-    if (ctx.musicFile) {
-      log('ใส่เพลงรอ');
-      const media = await this.kind('media');
-      await this.ensureInput(SRC.music, media, { local_file: ctx.musicFile, looping: true, restart_on_activate: true, close_when_inactive: true, is_local_file: true }, [name.starting, name.brb, name.waiting], existing);
-    }
-
-    log('ใส่ Overlay');
-    for (const s of SCENES) await this.ensureOverlay(s, ctx.overlayUrl(s.id), browser, existing);
-    await this.ensureTransition(ctx.transitionUrl, existing, true);
-
-    if (createdCollection || !currentProgramSceneName) await obs.call('SetCurrentProgramScene', { sceneName: name.main });
+    if (createdCollection || !currentProgramSceneName) await obs.call('SetCurrentProgramScene', { sceneName: SCENE.main });
     // Only the placeholder from a collection created by this install may be removed.
     const placeholder = createdCollection && scenes.length === 1 && !SCENES.some((s) => s.obs === scenes[0].sceneName) ? scenes[0].sceneName : null;
     if (placeholder) {
@@ -235,17 +250,63 @@ export class Installer {
     log('ติดตั้งเสร็จ');
   }
 
+  async configureScenes(ctx, scenes, fullRepair) {
+    const log = ctx.log || (() => {});
+    const existing = await this.inputNames();
+    log('ใส่กล้อง ไมค์ จอแชร์ และแขก');
+    await this.syncDevices(ctx, existing, fullRepair);
+
+    const automatic = scenes.filter(({ obs }) => !this.isManual(obs));
+    const musicScenes = automatic.filter(({ id }) => ['starting', 'brb', 'waiting'].includes(id)).map(({ obs }) => obs);
+    if (ctx.musicFile && musicScenes.length) {
+      log('ใส่เพลงรอ');
+      const media = await this.kind('media');
+      await this.ensureInput(SRC.music, media, { local_file: ctx.musicFile, looping: true, restart_on_activate: true, close_when_inactive: true, is_local_file: true }, musicScenes, existing);
+    }
+
+    if (!automatic.length) return;
+    log('ใส่ Overlay');
+    const browser = await this.kind('browser');
+    for (const scene of automatic) await this.ensureOverlay(scene, ctx.overlayUrl(scene.id), browser, existing, !fullRepair);
+    await this.ensureTransition(ctx.transitionUrl, existing, fullRepair, automatic);
+  }
+
+  restoreScene(scene, ctx) {
+    const scoped = new Installer(this.obs, (id) => id !== scene.id);
+    return scoped.configureScenes(ctx, [scene], false);
+  }
+
   // OBS 33 answers RemoveInput with success but keeps an input that scenes still use
   // (later CreateSceneItem on it fails). Remove its scene items first; the input goes with them.
-  async removeInputEverywhere(inputName) {
+  async removeInputEverywhere(inputName, preserve) {
     const { scenes } = await this.obs.call('GetSceneList');
     for (const { sceneName } of scenes) {
+      if (preserve && (preserve.has(sceneName) || (!sceneByObsName(sceneName) && sceneName !== PRES_CAM_SCENE))) continue;
       const { sceneItems } = await this.obs.call('GetSceneItemList', { sceneName });
       for (const it of sceneItems) {
         if (it.sourceName === inputName) await this.obs.call('RemoveSceneItem', { sceneName, sceneItemId: it.sceneItemId }).catch(() => {});
       }
     }
-    await this.obs.call('RemoveInput', { inputName }).catch(() => {});
+    if (!preserve) await this.obs.call('RemoveInput', { inputName }).catch(() => {});
+  }
+
+  async userSceneInputs() {
+    const { scenes } = await this.obs.call('GetSceneList');
+    const inputs = new Set();
+    const seen = new Set();
+    const read = async (sceneName, group = false) => {
+      if (seen.has(sceneName)) return;
+      seen.add(sceneName);
+      const { sceneItems } = await this.obs.call(group ? 'GetGroupSceneItemList' : 'GetSceneItemList', { sceneName });
+      for (const { sourceName, sourceType, isGroup } of sceneItems) {
+        if (isGroup || sourceType === 'OBS_SOURCE_TYPE_SCENE') await read(sourceName, isGroup);
+        else inputs.add(sourceName);
+      }
+    };
+    for (const { sceneName } of scenes) {
+      if (this.isManual(sceneName) || (!sceneByObsName(sceneName) && sceneName !== PRES_CAM_SCENE && !BOOTH_DECKS.some((deck) => deck.obs === sceneName))) await read(sceneName);
+    }
+    return { inputs, scenes: seen };
   }
 
   /** Mic chain, in order: Gain → Noise Suppression → Compressor (off until chosen) → Limiter. */
@@ -315,34 +376,39 @@ export class Installer {
    * IX device inputs that are no longer listed, then lay the scenes out.
    * ctx = { devices: {cameras, screens, mics}, guests, layout }
    */
-  async syncDevices(ctx, existing) {
+  async syncDevices(ctx, existing, prune = true) {
     existing ??= await this.inputNames();
     const { cameras, screens, mics } = ctx.devices;
     const guests = ctx.guests || [];
     const wanted = new Set([...cameras, ...screens, ...mics, ...guests].map((d) => d.obs));
-    for (const inputName of [...existing.keys()]) {
-      if (MANAGED_INPUT.test(inputName) && !wanted.has(inputName)) {
-        await this.removeInputEverywhere(inputName);
-        existing.delete(inputName);
+    const unused = [...existing.keys()].filter((name) => MANAGED_INPUT.test(name) && !wanted.has(name));
+    if (prune && unused.length) {
+      const manual = await this.userSceneInputs();
+      for (const inputName of unused) {
+        const preserve = manual.inputs.has(inputName) ? manual.scenes : undefined;
+        await this.removeInputEverywhere(inputName, preserve);
+        if (!preserve) existing.delete(inputName);
       }
     }
-    const content = [SCENE.main, SCENE.talk, SCENE.presentation];
-    await this.ensurePresCamScene(cameras);
-    if (cameras.length) {
+    const automatic = (names) => names.filter((name) => !this.isManual(name));
+    const content = automatic([SCENE.main, SCENE.talk, SCENE.presentation]);
+    const cameraScenes = automatic([SCENE.main, SCENE.talk, PRES_CAM_SCENE]);
+    if (!this.isManual(SCENE.presentation)) await this.ensurePresCamScene(cameras);
+    if (cameras.length && cameraScenes.length) {
       const kind = await this.kind('video');
-      for (const cam of cameras) await this.ensureDevice(cam.obs, kind, this.deviceSettings('camera', cam, kind), [SCENE.main, SCENE.talk, PRES_CAM_SCENE], existing);
+      for (const cam of cameras) await this.ensureDevice(cam.obs, kind, this.deviceSettings('camera', cam, kind), cameraScenes, existing);
     }
-    if (screens.length) {
+    if (screens.length && !this.isManual(SCENE.presentation)) {
       const kind = await this.kind('screen');
       for (const scr of screens) await this.ensureDevice(scr.obs, kind, this.deviceSettings('screen', scr, kind), [SCENE.presentation], existing);
     }
-    if (guests.length) {
+    if (guests.length && !this.isManual(SCENE.talk)) {
       const kind = await this.kind('browser');
       for (const g of guests) {
         await this.ensureDevice(g.obs, kind, this.deviceSettings('guest', g, kind), [SCENE.talk], existing, browserSettings(g.url || 'about:blank'));
       }
     }
-    if (mics.length) {
+    if (mics.length && content.length) {
       const kind = await this.kind('audioIn');
       for (const mic of mics) {
         const ids = await this.ensureDevice(mic.obs, kind, this.deviceSettings('mic', mic, kind), content, existing);
@@ -402,6 +468,7 @@ export class Installer {
   /** Cut to another camera in Main and Presentation: show the new one first, then hide the rest. */
   async showCamera(cameras, activeObs) {
     for (const sceneName of [SCENE.main, PRES_CAM_SCENE]) {
+      if (this.isManual(sceneName)) continue;
       const items = await this.sceneItems(sceneName);
       await this.setEnabled(sceneName, items.get(activeObs), true);
       for (const cam of cameras) if (cam.obs !== activeObs) await this.setEnabled(sceneName, items.get(cam.obs), false);
@@ -409,6 +476,7 @@ export class Installer {
   }
 
   async showScreen(screens, activeObs) {
+    if (this.isManual(SCENE.presentation)) return;
     const items = await this.sceneItems(SCENE.presentation);
     await this.setEnabled(SCENE.presentation, items.get(activeObs), true);
     for (const scr of screens) if (scr.obs !== activeObs) await this.setEnabled(SCENE.presentation, items.get(scr.obs), false);
@@ -417,10 +485,12 @@ export class Installer {
   /** Position and show/hide every camera, screen and guest for the resolved layout. */
   async applyLayout(layout, devices, guests) {
     const { cameras, screens } = devices;
-    const main = await this.sceneItems(SCENE.main);
-    for (const cam of cameras) {
-      const it = main.get(cam.obs);
-      if (it) await this.place(SCENE.main, it.sceneItemId, { x: 0, y: 0, w: CANVAS.w, h: CANVAS.h });
+    if (!this.isManual(SCENE.main)) {
+      const main = await this.sceneItems(SCENE.main);
+      for (const cam of cameras) {
+        const it = main.get(cam.obs);
+        if (it) await this.place(SCENE.main, it.sceneItemId, { x: 0, y: 0, w: CANVAS.w, h: CANVAS.h });
+      }
     }
     await this.applyPresLayout(layout, devices);
     if (layout.camera) await this.showCamera(cameras, layout.camera.obs);
@@ -430,6 +500,7 @@ export class Installer {
 
   /** Presentation split (screen + camera column) or full (screen fills, circle camera). */
   async applyPresLayout(layout, { cameras, screens }) {
+    if (this.isManual(SCENE.presentation)) return;
     const full = layout.pres === 'full';
     // Mask first when going round, last when going back, so the camera never shows square.
     if (full) await this.obs.call('SetSourceFilterEnabled', { sourceName: PRES_CAM_SCENE, filterName: CIRCLE_MASK, filterEnabled: true }).catch(() => {});
@@ -448,6 +519,7 @@ export class Installer {
 
   /** Talk: each box shows one camera or guest; sources without a box are hidden. */
   async applyTalkLayout(layout, cameras, guests) {
+    if (this.isManual(SCENE.talk)) return;
     const sceneName = SCENE.talk;
     const items = await this.sceneItems(sceneName);
     const frames = talkFrames(layout.talk.length);

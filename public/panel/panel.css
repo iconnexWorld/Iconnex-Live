@@ -121,8 +121,27 @@ body[data-tab=settings] .view-settings { display: flex; }
 .scene-program span { font-size: 13px; color: var(--muted2); }
 .scene-program b { font-size: 18px; }
 .scene-controls { display: grid; gap: 12px; }
+.scene-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.scene-edit-btn { height: 44px; }
+.scene-edit-btn[aria-pressed=true] { color: #BBF7D0; box-shadow: inset 0 0 0 1px var(--green); }
+.booth-controls, .clip-library-row, .booth-projector { display: grid; gap: 10px; }
+.booth-primary, .booth-inserts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr)); gap: 8px; }
+.booth-error { color: var(--red-soft); }
+.booth-clip-actions { flex-wrap: wrap; gap: 6px; }
+.booth-clip-actions .btn { height: 44px; padding-inline: 10px; }
+.booth-clip-actions [aria-pressed=true] { color: #BBF7D0; box-shadow: inset 0 0 0 1px var(--green); }
+.booth-queue .waiting-clip-name { flex: 1; min-width: 0; }
+.booth-queue li { cursor: grab; }
+.booth-queue li:last-child { margin-bottom: 0; }
 .scene-options summary { cursor: pointer; min-height: 44px; padding: 12px 0; color: var(--muted2); }
 .scene-options > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#sceneSetup:empty { display: none; }
+.custom-scene-setup { border-top: 1px solid var(--line); scroll-margin-top: 16px; }
+.custom-scene-setup > div, .custom-scene-setup form { display: grid; gap: 12px; }
+.custom-scene-setup p { margin: 0; }
+.custom-scene-setup .new-scene-form { border-top: 1px solid var(--line); padding-top: 12px; }
+#sceneLayoutMode:empty { display: none; }
+#sceneLayoutMode .ov-row { height: auto; min-height: 54px; gap: 8px; padding-block: 8px; }
 .quick-audio { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 8px; }
 .quick-audio > .small, .quick-audio-heading { grid-column: 1 / -1; }
 .quick-audio-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -150,10 +169,22 @@ body[data-tab=settings] .view-settings { display: flex; }
 .scene.preview { box-shadow: inset 0 0 0 2px #4ADE80; }
 .scene.preview .badge { background: var(--green); color: #04210F; }
 .scene.pending:not(.program) .badge { background: #3C331F; color: #FDE68A; }
-.take-row { display: flex; align-items: center; gap: 14px; padding: 12px 12px 12px 18px; border-radius: 16px; background: rgba(74,222,128,.08); box-shadow: inset 0 0 0 1px rgba(74,222,128,.35); font-size: 14px; color: #BBF7D0; }
-.take-row span { flex: 1; }
-.take-row b { color: #fff; font-weight: 600; }
-.take-row button { height: 48px; min-width: 140px; border-radius: 14px; background: var(--green); color: #04210F; font-size: 16px; font-weight: 700; letter-spacing: .08em; }
+.custom-scenes h3 { margin: 0 0 8px; font-size: 14px; font-weight: 600; color: var(--muted2); }
+.scene.custom { height: auto; min-height: 56px; padding: 10px 12px; gap: 4px 8px; flex-flow: row wrap; align-items: center; border-radius: 12px; }
+.scene.custom .name { min-width: 0; flex: 1 1 6rem; }
+.scene.custom .name b { white-space: normal; overflow-wrap: anywhere; font-size: 15px; }
+@media (prefers-reduced-motion: reduce) {
+  .scene.custom.pending::after, .scene.custom.pending .badge { animation: none; }
+}
+.take-row { display: grid; grid-template-columns: clamp(96px, 29vw, 152px) minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 10px; border-radius: 16px; background: rgba(74,222,128,.08); box-shadow: inset 0 0 0 1px rgba(74,222,128,.35); color: #BBF7D0; }
+.preview-frame { aspect-ratio: 16 / 9; display: grid; place-items: center; min-width: 0; border-radius: 8px; overflow: hidden; background: var(--bg); color: var(--muted2); font-size: 11px; text-align: center; }
+.preview-frame img { width: 100%; height: 100%; object-fit: contain; }
+.preview-info { min-width: 0; display: grid; gap: 2px; }
+.preview-info b { color: var(--text); font-weight: 600; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.take-row button { min-height: 48px; min-width: 68px; padding: 6px 10px; border-radius: 12px; background: var(--green); color: #04210F; font-size: 14px; font-weight: 700; }
+@media (max-width: 760px) and (min-height: 550px) {
+  .take-row { position: sticky; top: max(8px, env(safe-area-inset-top)); z-index: 5; background: #182920; }
+}
 .toggle-btn { height: 44px; padding: 0 8px 0 16px; border-radius: 22px; background: var(--raise); font-size: 13px; font-weight: 500; display: flex; align-items: center; gap: 10px; white-space: nowrap; }
 
 /* Audio Mixer */

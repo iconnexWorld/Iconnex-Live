@@ -32,6 +32,7 @@ test('export then import brings back the show, logos and clips', async () => {
   store.show.info.topic = 'ทดสอบ Show Package';
   store.show.partners = [{ id: 'p1', name: 'A', tier: 'main', on: true, logo: 'p1-1.svg' }, { id: 'p2', name: 'B', tier: 'partner', on: true, logo: 'demo-x.svg' }];
   store.show.waitingClips = [{ file: CLIP, name: 'intro.mp4' }];
+  store.show.booth = { loop: [CLIP], inserts: [CLIP], sponsorId: 'p1' };
   store.saveShow();
 
   const zip = path.join(dir, 'out.zip');
@@ -45,10 +46,12 @@ test('export then import brings back the show, logos and clips', async () => {
   store.show.info.topic = 'อื่น';
   store.show.partners = [];
   store.show.waitingClips = [];
+  store.show.booth = { loop: [], inserts: [], sponsorId: '' };
   const result = await importPackage(upload(zip), store);
   assert.deepEqual(result, { partners: 2, clips: 1, files: 2 });
   assert.equal(store.show.info.topic, 'ทดสอบ Show Package');
   assert.equal(store.show.partners[1].logo, 'demo-x.svg');
+  assert.deepEqual(store.show.booth, { loop: [CLIP], inserts: [CLIP], sponsorId: 'p1' });
   assert.equal(fs.readFileSync(path.join(WAITING_DIR, CLIP)).length, 70000);
   assert.ok(fs.readdirSync(dir).some((f) => f.startsWith('show-before-import-')));
   assert.ok(!fs.readdirSync(dir).some((f) => f.startsWith('import-')));
@@ -67,6 +70,26 @@ test('a damaged or foreign zip is refused and the show stays', async () => {
   fs.writeFileSync(path.join(dir, 'junk.zip'), 'not a zip');
   await assert.rejects(importPackage(upload(path.join(dir, 'junk.zip')), store), /ไม่ใช่ Show Package/);
   assert.equal(JSON.stringify(store.show), before);
+});
+
+test('a recording started during import keeps the current show and removes staged assets', async () => {
+  const store = new Store();
+  const zip = path.join(dir, 'guarded.zip');
+  const logo = path.join(PARTNER_DIR, 'p9-1.svg');
+  fs.writeFileSync(logo, '<svg xmlns="http://www.w3.org/2000/svg"/>');
+  store.show.partners = [{ id: 'p9', name: 'Guarded', tier: 'main', on: true, logo: 'p9-1.svg' }];
+  await exportTo(store, zip);
+  fs.rmSync(logo);
+  store.show.partners = [];
+  store.show.info.topic = 'รายการที่กำลังอัด';
+  store.saveShow();
+  let checks = 0;
+  await assert.rejects(importPackage(upload(zip), store, () => {
+    if (++checks === 2) throw new Error('Recording started during import');
+  }), /Recording started/);
+  assert.equal(store.show.info.topic, 'รายการที่กำลังอัด');
+  assert.equal(store.show.partners.length, 0);
+  assert.equal(fs.existsSync(logo), false);
 });
 
 test.after(() => fs.rmSync(dir, { recursive: true, force: true }));

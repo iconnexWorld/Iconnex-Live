@@ -71,6 +71,10 @@ img { display: block; }
 .logo-pill { left: 48px; top: 44px; display: flex; align-items: center; gap: 14px; height: 68px; padding: 0 24px 0 12px; border-radius: 12px; background: var(--blue); box-shadow: 0 6px 24px rgba(0,0,0,.22); }
 .logo-pill .mark { width: 48px; height: 48px; }
 .logo-pill .word { height: 22px; width: 198px; }
+.booth-sponsor { display: grid; place-items: center; flex: none; width: 132px; height: 42px; padding: 5px 10px; border-radius: 6px; background: #fff; }
+.logo-pill:has(.booth-sponsor) { padding-right: 13px; }
+.logo-pill .booth-sponsor { margin-left: 6px; }
+.booth-sponsor img { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
 
 .badge { right: 48px; top: 54px; display: flex; align-items: center; height: 48px; border-radius: 10px; background: #fff; box-shadow: 0 6px 24px rgba(0,0,0,.22); overflow: hidden; }
 .badge .live { display: flex; align-items: center; gap: 10px; padding: 0 16px; font-weight: 800; font-size: 19px; letter-spacing: .1em; }
@@ -78,6 +82,21 @@ img { display: block; }
 .badge .sep { width: 1px; height: 24px; background: var(--line); }
 .badge .clock { padding: 0 16px; font-weight: 600; font-size: 19px; font-variant-numeric: tabular-nums; color: var(--muted); }
 .badge.flat { box-shadow: 0 2px 10px rgba(10,31,68,.08); }
+.badge .loc { max-width: 640px; padding: 0 18px; font-weight: 600; font-size: 19px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Booth deck scenes (scene=booth): insert caption, loop corner mark. */
+.booth-mark { left: auto; top: auto; right: 48px; bottom: 48px; height: 56px; gap: 12px; padding: 0 9px 0 10px; border-radius: 10px; box-shadow: none; }
+.booth-mark .mark { width: 40px; height: 40px; }
+.booth-mark .word { height: 18px; width: 162px; }
+.booth-mark .booth-sponsor { width: 108px; height: 36px; padding: 4px 8px; border-radius: 5px; }
+.booth-caption { left: 48px; bottom: 48px; width: 560px; border-radius: 12px; overflow: hidden; background: #fff; box-shadow: 0 10px 36px rgba(0,0,0,.3); }
+.booth-caption .row { display: flex; align-items: center; gap: 20px; padding: 16px 24px 14px; }
+.booth-caption b { flex: none; font-size: 16px; color: var(--blue); }
+.booth-caption .name { flex: 1; min-width: 0; font-size: 24px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.booth-caption .left { flex: none; font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--muted); }
+.booth-caption .bar { height: 4px; background: #E3E9F2; }
+.booth-caption .bar i { display: block; height: 100%; background: var(--blue); transform-origin: left; animation: ix-booth-progress linear both; }
+@keyframes ix-booth-progress { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 
 /* Lower third: mark block opens, then name and role panels wipe in. */
 /* Lower third: one piece. The whole plate wipes open left→right, text follows a beat later;
@@ -180,6 +199,10 @@ img { display: block; }
 .header .logo-pill { position: static; height: 60px; padding: 0 20px 0 10px; box-shadow: none; }
 .header .logo-pill .mark { width: 42px; height: 42px; }
 .header .logo-pill .word { height: 19px; width: 171px; }
+.header.paired { left: 48px; height: 68px; }
+.header.paired .logo-pill { height: 68px; padding: 0 24px 0 12px; }
+.header.paired .logo-pill .mark { width: 48px; height: 48px; }
+.header.paired .logo-pill .word { height: 22px; width: 198px; }
 .header .topic { flex: 1; min-width: 0; display: flex; align-items: center; gap: 18px; font-size: 28px; font-weight: 600; white-space: nowrap; }
 .header .topic::before { content: ''; flex: none; width: 3px; height: 32px; border-radius: 2px; background: var(--blue); }
 .header .topic span { overflow: hidden; text-overflow: ellipsis; }

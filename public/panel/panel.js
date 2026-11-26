@@ -32,7 +32,9 @@
   const ui = {
     tab: startTab, tool: 'lt', ptab: startView === 'mixer' ? 'audio' : startTab === 'live' ? 'scene' : 'more',
     editingSpeaker: null, openCompanies: new Set(), pairing: null, pairNet: 0, devices: null, preflight: null,
-    holding: null, waitingClipProgress: '', packageProgress: '', shuttingDown: false, sceneOptions: false, qrDraft: null, qrSaving: false
+    holding: null, waitingClipProgress: '', packageProgress: '', shuttingDown: false, sceneOptions: false, qrDraft: null, qrSaving: false,
+    customSceneOpen: false, customSceneName: '', customSceneId: '', customSceneSource: '', customSceneSaving: false,
+    booth: localStorage.getItem('ix-booth') === '1', clipUploadUse: 'waiting', boothDisplays: null
   };
 
   // ---------- api ----------
@@ -55,8 +57,9 @@
     const now = Date.now();
     switch (type) {
       case 'scene':
-        if (S.live.studio) return { apply: (s) => { s.live.preview = p.id; }, done: (s) => s.live.preview === p.id };
+        if (S.live.studio) return { scene: p.id, preparing: true, key: 'preview', apply() {}, done: (s) => s.live.preview === p.id };
         return { scene: p.id, apply() {}, done: (s) => s.live.program === p.id };
+      case 'take': return { take: true, apply() {}, done: (s) => s.live.programName === p.preview };
       case 'overlay': return { apply: (s) => { s.show.overlays[p.key] = p.on; }, done: (s) => s.show.overlays[p.key] === p.on };
       case 'mute': {
         const f = (s) => s.live.audio.find((a) => a.name === p.input);
@@ -98,12 +101,10 @@
       case 'safe': {
         const back = S.live.safe.prevScene;
         return {
+          safe: true,
           scene: p.on ? 'brb' : back,
-          apply: (s) => {
-            s.live.safe.active = p.on;
-            if (p.on) for (const a of s.live.audio) if (a.microphone || a.name.startsWith('IX Mic ')) a.muted = true;
-          },
-          done: (s) => s.live.safe.active === p.on && (!p.on || s.live.program === 'brb')
+          apply: () => {},
+          done: (s) => s.live.safe.active === p.on && !s.live.safe.pending
         };
       }
       case 'partnerUpdate': {
@@ -187,7 +188,8 @@
   };
   const thumb = (id) => `<svg class="thumb" viewBox="0 0 64 36" aria-hidden="true">${THUMB[id] || ''}</svg>`;
   const sw = (on) => `<span class="switch ${on ? 'on' : ''}"></span>`;
-  const sceneName = (id) => S.scenes.find((s) => s.id === id)?.th || S.live.programName || '—';
+  const sceneName = (id) => S.scenes.find((s) => s.id === id)?.th
+    || (id?.startsWith('booth-') && S.live.booth?.name) || S.live.programName || '—';
   const connected = () => !offline && S?.live.obs.connected;
   const ready = () => connected() && S.live.installed;
 
@@ -232,21 +234,36 @@
 
     let banner = '';
     const go =(label) => (ui.tab === 'settings' ? '' : `<button class="btn" data-act="goto" data-v="settings">${label}</button>`);
+    const safeMics = (names) => names.map((name) => {
+      const channel = L.audio.find((a) => a.name === name);
+      return channel?.alias || channel?.label || name;
+    }).join(', ');
+    const safeProblems = [
+      L.safe.sceneFailed && 'OBS ยังไม่ยืนยันฉากพัก',
+      L.safe.unmuted?.length && `ไมค์ยังเปิดอยู่: ${safeMics(L.safe.unmuted)}`,
+      L.safe.unverified?.length && `ยืนยันการปิดไมค์ไม่ได้: ${safeMics(L.safe.unverified)}`
+    ].filter(Boolean);
     if (stopped) banner = '<div class="banner"><span class="t">ปิด Iconnex Live แล้ว เปิดโปรแกรมใหม่บนเครื่อง OBS เพื่อเชื่อมต่ออีกครั้ง</span></div>';
     else if (offline) banner = '<div class="banner"><span class="t">ขาดการเชื่อมต่อกับโปรแกรม Iconnex Live · กำลังเชื่อมต่อใหม่…</span></div>';
     else if (!ok) banner = `<div class="banner"><span class="t">ยังไม่ได้เชื่อมต่อ OBS ${L.obs.error ? '· ' + esc(L.obs.error) : ''}</span>${go('ไปที่ตั้งค่า')}</div>`;
     else if (!L.installed) banner = `<div class="banner"><span class="t">ยังไม่ได้ติดตั้ง Scene ของ Iconnex Live ใน OBS เครื่องนี้</span>${go('ติดตั้ง')}</div>`;
-    else if (L.down?.length) {
+    else if (safeProblems.length) {
+      banner = `<div class="banner bad" role="alert"><span class="t"><b>Safe ยังไม่สมบูรณ์</b> · ${esc(safeProblems.join(' · '))}</span></div>`;
+    } else if (L.down?.length) {
       const lost = S.station.devices.cameras.filter((c) => L.down.includes(c.id)).map((c) => c.name).join(', ');
       banner = `<div class="banner bad" role="alert"><span class="t"><b>${esc(lost)} หลุด</b> · คนดูเห็นโลโก้แทนภาพ ตรวจสายกล้องหรือเปลี่ยนกล้อง</span>${go('ดูอุปกรณ์')}</div>`;
     }
     paint('banner', banner);
 
     renderScenes();
+    renderPreview();
+    renderSceneSetup();
     renderQuickAudio();
     renderAudio();
     renderMonitor();
-    const safeHtml = `<button class="safe ${L.safe.active ? 'on' : ''}" data-act="safe" ${ready() ? '' : 'disabled'}>${icon(IC.shield, 20, 2)}${L.safe.active ? 'ออกจาก Safe · กลับ Scene เดิม' : 'Safe · ตัดไปพัก และปิดไมค์ทั้งหมด'}</button>`;
+    const safeBusy = L.safe.pending || ops.some((op) => op.safe);
+    const safeLabel = safeBusy ? 'กำลังเปลี่ยน Safe…' : L.safe.active ? 'ออกจาก Safe · กลับ Scene เดิม' : 'Safe · ตัดไปพัก และปิดไมค์ทั้งหมด';
+    const safeHtml = `<button class="safe ${L.safe.active ? 'on' : ''}" data-act="safe" ${ready() && !safeBusy ? '' : 'disabled'}>${icon(IC.shield, 20, 2)}${safeLabel}</button>`;
     paint('secSafe', safeHtml);
     paint('phoneSafe', ui.ptab === 'more' ? '' : safeHtml);
     renderTools();
@@ -268,21 +285,22 @@
   function holdBtn(kind, phone = false) {
     const L = S.live;
     const holding = ui.holding === kind;
+    const disabled = ready() && !L.install.running ? '' : 'disabled';
     if (kind === 'live') {
       const on = L.stream.active;
       const title = holding ? 'ค้างไว้…' : on ? (phone ? 'จบไลฟ์' : `ON AIR ${esc(L.stream.timecode)}`) : 'เริ่มไลฟ์';
       const hint = holding ? 'ปล่อยเพื่อยกเลิก' : on ? 'กดค้างเพื่อจบไลฟ์' : 'กดค้าง 1.5 วินาที';
-      return `<button class="hold live ${on ? 'on' : ''} ${holding ? 'holding' : ''}" data-hold="live" ${connected() ? '' : 'disabled'}><span class="fill"></span>${on && !phone ? '<span class="pulse"></span>' : ''}<span class="txt"><b>${title}</b><small>${hint}</small></span></button>`;
+      return `<button class="hold live ${on ? 'on' : ''} ${holding ? 'holding' : ''}" data-hold="live" ${disabled}><span class="fill"></span>${on && !phone ? '<span class="pulse"></span>' : ''}<span class="txt"><b>${title}</b><small>${hint}</small></span></button>`;
     }
     const on = L.record.active;
     const title = on ? `REC ${esc(L.record.timecode)}` : 'อัดวิดีโอ';
     const hint = holding ? 'ปล่อยเพื่อยกเลิก' : on ? 'กดค้างเพื่อหยุด' : 'กดค้างเพื่อเริ่ม';
-    return `<button class="hold rec ${on ? 'on' : ''} ${holding ? 'holding' : ''}" data-hold="rec" ${connected() ? '' : 'disabled'}><span class="fill"></span><span class="ic ${on ? 'sq' : ''}"></span><span class="txt"><b>${title}</b><small>${hint}</small></span></button>`;
+    return `<button class="hold rec ${on ? 'on' : ''} ${holding ? 'holding' : ''}" data-hold="rec" ${disabled}><span class="fill"></span><span class="ic ${on ? 'sq' : ''}"></span><span class="txt"><b>${title}</b><small>${hint}</small></span></button>`;
   }
 
   function renderScenes() {
     const L = S.live;
-    const dis = ready() ? '' : 'disabled';
+    const dis = ready() && !L.install.running ? '' : 'disabled';
     const trans = [['wipe', 'Logo Wipe'], ['fade', 'Fade'], ['cut', 'Cut']]
       .map(([id, t]) => `<button class="${S.show.transition === id ? 'on' : ''}" data-act="transition" data-v="${id}">${t}</button>`).join('');
     const audioFade = S.show.transition === 'fade'
@@ -290,18 +308,22 @@
       : `<button class="toggle-btn" data-act="audioFade" aria-pressed="${S.show.audioFade}" ${dis}>เฟดเสียง ${sw(S.show.audioFade)}</button>`;
     const cdRun = L.countdown.endsAt && L.countdown.endsAt > Date.now();
     const meta = (id) => id === 'talk' ? `${L.layout?.talk.length || 1} กรอบ` : (id === 'starting' || id === 'brb') ? (cdRun ? 'กำลังนับ' : '') : '';
-    const tiles = S.scenes.map((s, i) => {
+    const presets = S.scenes.filter((s) => !s.custom);
+    const custom = S.scenes.filter((s) => s.custom);
+    const tile = (s, i) => {
       const isP = L.program === s.id;
       const isV = L.studio && L.preview === s.id && !isP;
       const pending = ops.some((o) => o.scene === s.id);
-      const badge = pending && !isP ? 'กำลังสลับ' : isP ? 'PROGRAM' : isV ? 'PREVIEW' : '';
+      const badge = pending && !isP ? L.studio ? 'กำลังเตรียม' : 'กำลังสลับ' : isP ? 'PROGRAM' : isV ? 'PREVIEW' : '';
       const needsInstall = s.id === 'waiting' && !L.waitingInstalled;
-      const m = needsInstall && ready() ? 'ติดตั้งในตั้งค่า' : meta(s.id);
-      return `<button class="scene ${isP ? 'program' : ''} ${isV ? 'preview' : ''} ${pending ? 'pending' : ''}" data-act="scene" data-v="${s.id}" ${needsInstall ? 'disabled' : dis}>
-        <span class="top">${thumb(s.id)}${badge ? `<span class="badge">${badge}</span>` : `<kbd class="opt">${i + 1}</kbd>`}</span>
-        <span class="name"><b>${esc(s.th)}</b><span>${esc(s.en)}${m ? ` · ${m}` : ''}</span></span></button>`;
-    }).join('');
-    const take = L.studio ? `<div class="take-row"><span>เตรียมไว้: <b>${esc(L.preview ? sceneName(L.preview) : '—')}</b> · กด TAKE เพื่อขึ้นจอ</span><button data-act="take" ${dis}>TAKE</button></div>` : '';
+      const m = needsInstall && ready() ? 'ติดตั้งในตั้งค่า' : s.manual ? 'จัดเองใน OBS' : meta(s.id);
+      const state = badge ? `<span class="badge">${badge}</span>` : '';
+      const content = s.custom
+        ? `<span class="name"><b>${esc(s.th)}</b></span>${state}`
+        : `<span class="top">${thumb(s.id)}${state || `<kbd class="opt">${i + 1}</kbd>`}</span>
+           <span class="name"><b>${esc(s.th)}</b><span>${esc(s.en)}${m ? ` · ${m}` : ''}</span></span>`;
+      return `<button class="scene ${s.custom ? 'custom' : ''} ${isP ? 'program' : ''} ${isV ? 'preview' : ''} ${pending ? 'pending' : ''}" data-act="scene" data-v="${esc(s.id)}" ${needsInstall ? 'disabled' : dis}>${content}</button>`;
+    };
     const sh = S.show;
     const left = cdRun ? Math.max(0, Math.round((L.countdown.endsAt - Date.now()) / 1000)) : sh.countdownMinutes * 60;
     const cdText = `${String(Math.floor(left / 60)).padStart(2, '0')}:${String(left % 60).padStart(2, '0')}`;
@@ -314,16 +336,136 @@
       const lost = act === 'camera' && down.includes(d.id);
       return `<button class="cam ${d.id === active ? 'on' : ''} ${lost ? 'down' : ''}" data-act="${act}" data-v="${d.id}" ${dis}><b>${esc(d.name)}</b>${lost ? '<small>ไม่มีภาพ</small>' : d.id === active ? '<small>ออกจออยู่</small>' : ''}</button>`;
     }).join('')}</div></div>`;
-    const camStrip = cameras.length > 1 || screens.length > 1 ? `<div class="cam-strip">
-      ${cameras.length > 1 ? pickRow('กล้อง', 'ตัดภาพทันที · หน้าหลักและนำเสนอ', cameras, L.layout?.camera?.id, 'camera') : ''}
-      ${screens.length > 1 ? pickRow('จอแชร์', 'หน้านำเสนอ', screens, L.layout?.screen?.id, 'screen') : ''}</div>` : '';
+    const cameraScenes = presets.filter((s) => ['main', 'presentation'].includes(s.id) && !s.manual);
+    const pickCamera = cameras.length > 1 && cameraScenes.length;
+    const pickScreen = screens.length > 1 && cameraScenes.some((s) => s.id === 'presentation');
+    const camStrip = pickCamera || pickScreen ? `<div class="cam-strip">
+      ${pickCamera ? pickRow('กล้อง', cameraScenes.map((s) => s.th).join(' และ '), cameras, L.layout?.camera?.id, 'camera') : ''}
+      ${pickScreen ? pickRow('จอแชร์', 'หน้านำเสนอ', screens, L.layout?.screen?.id, 'screen') : ''}</div>` : '';
     paint('sceneProgram', `<div class="scene-program" data-on-air="${L.stream.active}"><span>${L.stream.active ? 'กำลังออกอากาศ' : 'Program ใน OBS'}</span><b>${connected() ? esc(sceneName(L.program)) : 'ออฟไลน์'}</b></div>`);
     paint('sceneControls', `
-      <div class="card-title"><div class="t"><b>Scene</b><span>${L.studio ? 'แตะเพื่อเตรียม แล้วกด TAKE' : 'แตะเพื่อขึ้นจอทันที'}<span class="opt"> · คีย์ลัด 1–${S.scenes.length}</span></span></div></div>
-      <div class="scene-grid">${tiles}</div>${take}${camStrip}${cdStrip}
+      <div class="card-title"><div class="t"><b>${ui.booth ? 'ควบคุมบูธ' : 'Scene'}</b><span>${L.studio && !ui.booth ? 'แตะเพื่อเตรียม แล้วกด TAKE' : 'แตะเพื่อขึ้นจอทันที'}${ui.booth ? '' : `<span class="opt"> · คีย์ลัด 1–${presets.length}</span>`}</span></div>
+        <div class="scene-actions">
+          ${ui.booth ? '' : `<button class="btn ghost scene-edit-btn" data-act="studio" aria-pressed="${L.studio}" ${dis}>Preview ก่อน</button>`}
+          <button class="btn ghost scene-edit-btn" data-act="boothView" aria-pressed="${ui.booth}">ออกบูธ</button>
+          ${ui.booth ? '' : `<button class="btn ghost scene-edit-btn" data-act="editScenes" aria-controls="sceneSetup" ${dis}>แก้ฉาก</button>`}
+        </div></div>
+      ${ui.booth ? boothControls(dis) : `
+      <div class="scene-grid">${presets.map(tile).join('')}</div>
+      ${custom.length ? `<section class="custom-scenes" aria-labelledby="customScenesTitle"><h3 id="customScenesTitle">ฉากกำหนดเอง</h3><div class="scene-grid">${custom.map(tile).join('')}</div></section>` : ''}
+      ${camStrip}${cdStrip}
       <details class="scene-options" id="sceneOptions" ${ui.sceneOptions ? 'open' : ''}><summary>ตั้งค่าการสลับฉาก · ${esc({ wipe: 'Logo Wipe', fade: 'Fade', cut: 'Cut' }[sh.transition])}</summary>
         <div><div class="seg sm scene-transitions" role="group" aria-label="Transition">${trans}</div>${audioFade}
-        <button class="toggle-btn" data-act="studio" ${dis}>Preview ก่อน ${sw(L.studio)}</button></div></details>`);
+        ${(custom.length || presets.some((s) => s.manual)) && sh.transition === 'wipe' ? '<span class="small muted">ฉากที่จัดเองใน OBS ใช้ Fade เมื่อเลือก Logo Wipe</span>' : ''}</div></details>`}`);
+  }
+
+  function boothControls(disabled) {
+    const booth = S.live.booth || {};
+    const catalog = new Map((S.show.waitingClips || []).map((clip) => [clip.file, clip]));
+    const insert = (S.show.booth?.inserts || []).map((file) => catalog.get(file)).filter(Boolean);
+    const canLoop = (S.show.booth?.loop || []).some((file) => catalog.has(file));
+    const blocked = disabled || (booth.busy || S.live.safe.active ? 'disabled' : '');
+    return `
+      <div class="booth-controls">
+        <div class="booth-primary">
+          <button class="btn" data-act="boothTalk" ${disabled || (S.live.safe.active ? 'disabled' : '')}>สัมภาษณ์</button>
+          <button class="btn ghost" data-act="boothLoop" ${blocked || (!canLoop ? 'disabled' : '')}>วนคลิป</button>
+          ${booth.mode || booth.busy ? `<button class="btn ghost" data-act="boothReturn" ${disabled}>กลับฉากเดิม</button>` : ''}
+        </div>
+        ${booth.busy ? '<span class="small muted" role="status">กำลังเตรียมคลิปใน OBS…</span>' : ''}
+        ${booth.error ? `<span class="small booth-error" role="alert">${esc(booth.error)}</span>` : ''}
+        ${insert.length ? `<div class="booth-inserts">${insert.map((clip) => `<button class="btn ghost" data-act="boothInsert" data-v="${esc(clip.file)}" ${blocked}>${esc(clip.name)}</button>`).join('')}</div>` : ''}
+        <div class="booth-primary">
+          <button class="btn ghost" data-act="boothSettings">ตั้งคลิปและโลโก้บูธ</button>
+          <button class="btn ghost" data-act="boothDisplays" ${disabled}>เลือกจอใหญ่</button>
+        </div>
+        ${ui.boothDisplays ? `<form class="booth-projector" id="boothProjector">
+          <label class="field"><span>จอของเครื่อง OBS</span><select name="display" required>
+            <option value="">เลือกจอ</option>
+            ${ui.boothDisplays.map((m) => `<option value="${esc(m.monitorIndex)}">${esc(m.monitorName)} · ${esc(m.monitorWidth)}×${esc(m.monitorHeight)}</option>`).join('')}
+          </select></label>
+          <button type="submit" class="btn" ${disabled}>เปิด Program เต็มจอ</button>
+        </form>` : ''}
+      </div>`;
+  }
+
+  function renderPreview() {
+    const L = S.live;
+    const visible = ready() && L.studio && !ui.booth;
+    const preparing = ops.find((op) => op.preparing);
+    const taking = ops.some((op) => op.take);
+    $('scenePreview').hidden = !visible;
+    const name = preparing ? `กำลังเตรียม ${sceneName(preparing.scene)}` : L.preview ? sceneName(L.preview) : L.previewName || 'เลือกฉาก';
+    if ($('previewName').textContent !== name) {
+      $('previewName').textContent = name;
+      $('previewName').title = name;
+    }
+    const selected = visible && !preparing ? L.previewName : null;
+    if (selected !== previewScene) {
+      previewScene = selected;
+      $('previewImg').removeAttribute('src');
+      $('previewImg').hidden = true;
+      $('previewEmpty').hidden = false;
+      $('previewEmpty').textContent = selected ? 'รอภาพจาก OBS' : 'ยังไม่มีภาพ';
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      previewUrl = null;
+    }
+    const take = $('takePreview');
+    const alreadyOnProgram = !!selected && selected === L.programName;
+    take.disabled = !selected || alreadyOnProgram || taking || L.install.running;
+    take.textContent = taking ? 'กำลังขึ้นจอ…' : alreadyOnProgram ? 'ขึ้นจออยู่' : 'TAKE';
+  }
+
+  function takePreview() {
+    if (!$('takePreview').disabled) act('take', { preview: S.live.previewName });
+  }
+
+  function renderSceneSetup() {
+    const presets = S.scenes.filter((s) => !s.custom && (s.id !== 'waiting' || S.live.waitingInstalled));
+    const custom = S.scenes.filter((s) => s.custom);
+    const sources = S.live.sceneSources || [];
+    const disabled = !ready() || S.live.install.running || ui.customSceneSaving ? 'disabled' : '';
+    const option = (value, label, selected) => `<option value="${esc(value)}" ${value === selected ? 'selected' : ''}>${esc(label)}</option>`;
+    paint('sceneSetup', ready() && !ui.booth ? `
+      <details class="scene-options custom-scene-setup" id="customSceneSetup" ${ui.customSceneOpen ? 'open' : ''}>
+        <summary>แก้ฉาก / สร้างฉากใหม่</summary>
+        <div>
+          <form data-scene-edit="addSceneSource">
+            <label class="field"><span>ฉากที่จะแก้</span><select name="sceneId" required ${disabled}>
+              <option value="">เลือกฉาก</option>
+              <optgroup label="ฉากสำเร็จรูป">${presets.map((s) => option(s.id, s.th, ui.customSceneId)).join('')}</optgroup>
+              ${custom.length ? `<optgroup label="ฉากกำหนดเอง">${custom.map((s) => option(s.id, s.th, ui.customSceneId)).join('')}</optgroup>` : ''}
+            </select></label>
+            <div id="sceneLayoutMode"></div>
+            ${sources.length ? `
+            <label class="field"><span>Source ที่มีใน OBS</span><select name="source" required ${disabled}>
+              <option value="">เลือก Source</option>
+              ${sources.map((name) => option(name, name, ui.customSceneSource)).join('')}
+            </select></label>
+            <button class="btn ghost" type="submit" ${disabled}>เพิ่ม Source</button>` : '<p class="small muted">เพิ่ม Source ใน OBS แล้วเลือกใช้กับฉากได้ที่นี่</p>'}
+          </form>
+          <form class="new-scene-form" data-scene-edit="createCustomScene">
+            <label class="field"><span>ชื่อฉากใหม่</span><input type="text" name="sceneName" value="${esc(ui.customSceneName)}" maxlength="100" required ${disabled}></label>
+            <button class="btn" type="submit" ${disabled}>สร้างฉาก</button>
+          </form>
+        </div>
+      </details>` : '');
+    renderSceneLayoutMode();
+  }
+
+  function renderSceneLayoutMode() {
+    const scene = S.scenes.find((s) => s.id === ui.customSceneId && (s.id !== 'waiting' || S.live.waitingInstalled));
+    const disabled = !ready() || S.live.install.running || ui.customSceneSaving ? 'disabled' : '';
+    const program = scene?.id === S.live.program;
+    const output = S.live.stream.active || S.live.record.active;
+    const mode = scene && !scene.custom ? `
+      <button class="ov-row" type="button" data-act="manualScene" data-v="${esc(scene.id)}" ${disabled}>
+        <span>${scene.manual ? 'คืนเลย์เอาต์ฉากนี้' : 'จัดเองใน OBS'}<small>${scene.manual ? 'กำลังจัดเองใน OBS · คืนเฉพาะ Source ของเลย์เอาต์สำเร็จรูป' : 'เปิดเพื่อเก็บตำแหน่งและลำดับ Source ที่จัดใน OBS'}</small></span>${sw(scene.manual)}
+      </button>` : '';
+    paint('sceneLayoutMode', scene ? `
+      ${program ? '<p class="small muted">ฉากนี้อยู่บน Program</p>' : ''}
+      ${output ? '<p class="small muted">Source ใหม่จะถูกซ่อนไว้ก่อน เปิดที่ไอคอนรูปตาใน OBS เมื่อจัดเสร็จ</p>' : ''}
+      ${mode}` : '');
   }
 
   const mixerRow = (name) => $('secAudio').querySelector(`[data-channel="${CSS.escape(name)}"]`);
@@ -540,8 +682,10 @@
     const tickerSub = sh.info.ticker ? '' : 'ยังไม่ได้ใส่ข้อความ';
     const qrSub = sh.info.promoUrl ? '' : 'ยังไม่ได้ใส่ลิงก์';
     const lay = S.live.layout || { talk: [], names: true };
+    const manualPresentation = S.scenes.some((s) => s.id === 'presentation' && s.manual);
+    const manualTalk = S.scenes.some((s) => s.id === 'talk' && s.manual);
     const sources = [...S.station.devices.cameras.map((c) => [`camera:${c.id}`, c.name]), ...(sh.guests || []).map((g) => [`guest:${g.id}`, g.name])];
-    const counts = [1, 2, 3, 4].map((n) => `<button class="${lay.talk.length === n ? 'on' : ''}" data-act="talkCount" data-v="${n}" ${n > Math.max(1, sources.length) ? 'disabled' : ''}>${n}</button>`).join('');
+    const counts = [1, 2, 3, 4].map((n) => `<button class="${lay.talk.length === n ? 'on' : ''}" data-act="talkCount" data-v="${n}" aria-pressed="${lay.talk.length === n}">${n}</button>`).join('');
     const boxes = lay.talk.map((b, i) => {
       const cur = b.kind ? `${b.kind}:${b.id}` : '';
       return `<div class="talk-box"><span class="no">${i + 1}</span>
@@ -555,12 +699,14 @@
         <div>${ovRow('logo', 'โลโก้ช่อง')}${ovRow('badge', 'ป้าย LIVE + นาฬิกา')}${ovRow('partner', 'Partner', partnerSub)}${ovRow('ticker', 'Ticker', tickerSub)}${ovRow('qr', 'Promo QR', qrSub)}</div>
       </div>
       <div class="pane pane-talk">
+        ${manualPresentation ? '<span class="small muted">นำเสนอ · จัดเองใน OBS</span>' : `
         <div class="field"><span>หน้านำเสนอ</span><div class="seg sm two">${[['split', 'แบ่งจอ'], ['full', 'สไลด์เต็มจอ']].map(([m, t]) => `<button class="${(sh.presLayout || 'split') === m ? 'on' : ''}" data-act="presLayout" data-v="${m}">${t}</button>`).join('')}</div></div>
-        <span class="small muted">สไลด์เต็มจอ: กล้องเป็นวงกลมมุมขวาล่าง · เปลี่ยนตอนที่หน้านำเสนอยังไม่ออกจอจะเนียนที่สุด</span>
+        <span class="small muted">สไลด์เต็มจอ: กล้องเป็นวงกลมมุมขวาล่าง · เปลี่ยนตอนที่หน้านำเสนอยังไม่ออกจอจะเนียนที่สุด</span>`}
+        ${manualTalk ? '<span class="small muted">สนทนา · จัดเองใน OBS</span>' : `
         <div class="field"><span>จำนวนกรอบในหน้าสนทนา</span><div class="seg sm talk-count">${counts}</div></div>
-        <span class="small muted">แต่ละกรอบ: เลือกกล้องหรือแขก แล้วเลือกชื่อที่ขึ้นใต้กรอบ</span>
+        <span class="small muted">กรอบที่ยังไม่มีกล้องหรือแขกจะว่างไว้ เลือกชื่อใต้กรอบได้แยกกัน</span>
         <div class="talk-boxes">${boxes}</div>
-        <button class="ov-row" data-act="talkNames"><span>ป้ายชื่อใต้กรอบ</span>${sw(lay.names)}</button>
+        <button class="ov-row" data-act="talkNames"><span>ป้ายชื่อใต้กรอบ</span>${sw(lay.names)}</button>`}
         <button class="btn sm ghost" data-act="goto" data-v="settings">เพิ่มกล้องหรือแขกในหน้าตั้งค่า</button>
       </div>
       <div class="pane pane-text">
@@ -573,8 +719,15 @@
     const i = S.show.info;
     const promo = ui.qrDraft || { url: i.promoUrl, caption: i.promoCaption };
     const clips = S.show.waitingClips || [];
-    const clipRows = clips.map((clip, index) => `<li class="row waiting-clip-row"><span class="small muted">${index + 1}</span><span class="waiting-clip-name">${esc(clip.name)}</span>
-      <button class="btn sm ghost" data-act="deleteWaitingClip" data-v="${esc(clip.file)}" aria-label="เอา ${esc(clip.name)} ออก" ${ui.waitingClipProgress || offline ? 'disabled' : ''}>เอาออก</button></li>`).join('');
+    const booth = S.show.booth || { loop: [], inserts: [], sponsorId: '' };
+    const loop = booth.loop.map((file) => clips.find((clip) => clip.file === file)).filter(Boolean);
+    const clipRows = clips.map((clip) => `<li class="clip-library-row">
+      <span class="waiting-clip-name">${esc(clip.name)}</span>
+      <div class="row booth-clip-actions">${[['waiting', 'หน้ารอ', clip.waiting !== false], ['loop', 'วนคลิปบูธ', booth.loop.includes(clip.file)], ['inserts', 'คลิปแทรก', booth.inserts.includes(clip.file)]]
+        .map(([list, label, on]) => `<button type="button" class="btn ghost" data-act="boothClip" data-v="${esc(clip.file)}" data-list="${list}" aria-pressed="${on}">${label}</button>`).join('')}
+        <button class="btn ghost" data-act="deleteWaitingClip" data-v="${esc(clip.file)}" aria-label="เอา ${esc(clip.name)} ออกจากคลัง" ${ui.waitingClipProgress || offline ? 'disabled' : ''}>เอาออก</button>
+      </div>
+    </li>`).join('');
     const f = (key, label, where, ph, val = i[key]) => `<label class="field"><span class="lbl"><b>${label}</b>${where.map((w) => `<span class="chip">${w}</span>`).join('')}</span><input type="text" data-info="${key}" value="${esc(val)}" placeholder="${esc(ph)}"></label>`;
     const people = S.show.speakers.map((p, idx) => {
       const editing = ui.editingSpeaker === p.id;
@@ -606,12 +759,25 @@
         <label class="field"><span class="lbl"><b>สไลด์เพิ่มเติม</b><span class="chip">Waiting</span></span>
         <textarea data-info="waitingSlides" rows="4" maxlength="2400" placeholder="ช่วงถาม–ตอบ | ส่งคำถามไว้ในคอมเมนต์">${esc(i.waitingSlides)}</textarea>
         <span class="small muted">หนึ่งสไลด์ต่อบรรทัด ใช้ | คั่นหัวข้อกับรายละเอียด</span></label>
-        <div class="field"><span class="lbl"><b>เพลย์ลิสต์คลิปเล่นวน</b><span class="chip">Waiting</span></span>
-        <div class="row waiting-clip-actions"><button class="btn" data-act="pickWaitingClip" ${ui.waitingClipProgress || offline ? 'disabled' : ''}>${ui.waitingClipProgress || 'เพิ่มคลิป'}</button>
+        </div><div class="group" id="boothSettings"><h3>คลังคลิปและโหมดบูธ</h3>
+        <div class="field">
+        <div class="row waiting-clip-actions"><button class="btn ghost" data-act="pickWaitingClip" data-v="waiting" ${ui.waitingClipProgress || offline ? 'disabled' : ''}>เพิ่มคลิปหน้ารอ</button>
+        <button class="btn" data-act="pickWaitingClip" data-v="booth" ${ui.waitingClipProgress || offline ? 'disabled' : ''}>${ui.waitingClipProgress || 'เพิ่มคลิปเข้าคลัง'}</button>
         <input id="waitingClipFile" type="file" accept="video/mp4,video/webm,.mp4,.webm" multiple hidden></div>
-        <span>เลือก MP4 หรือ WebM ได้หลายไฟล์ คลิปเล่นตามลำดับแล้ววนซ้ำ</span>
-        <div class="row"><button class="btn sm ghost" data-act="goto" data-v="mixer">ปรับเสียงใน Mixer</button></div>
-        ${clipRows ? `<ol class="list waiting-clip-list">${clipRows}</ol>` : ''}</div></div>
+        <span>เลือก MP4 หรือ WebM แล้วกำหนดว่าคลิปใช้กับหน้ารอ คิววน หรือปุ่มแทรก</span>
+        ${clipRows ? `<ol class="list waiting-clip-list">${clipRows}</ol>` : ''}</div>
+        <label class="field"><span>ชื่องานและบูธ · แสดงข้าง LIVE แทนนาฬิกา</span><input type="text" id="boothLocation" maxlength="80" value="${esc(booth.location || '')}" placeholder="เช่น สดจากบูธ A12 · THAIFEX 2026"></label>
+        <label class="field"><span>โลโก้ Partner คู่กับ Iconnex · ฉากสัมภาษณ์ คลิปบูธ และ Logo Wipe</span><select id="boothSponsor">
+          <option value="">เลือก Partner</option>
+          ${S.show.partners.filter((p) => p.on && p.logo).map((p) => `<option value="${esc(p.id)}" ${p.id === booth.sponsorId ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}
+        </select></label>
+        <button class="ov-row" data-act="boothMonitor" aria-pressed="${!!S.station.boothMonitor}" ${L.booth?.busy || L.booth?.mode ? 'disabled' : ''}><span>เสียงคลิปออกลำโพงหน้างาน<small>เลือกอุปกรณ์ Monitoring Device ใน OBS ก่อนเปิด</small></span>${sw(S.station.boothMonitor)}</button>
+        ${loop.length ? `<div class="field"><span>คิววนคลิปบูธ</span><ol class="list booth-queue">${loop.map((clip, i) => `<li class="row" data-booth-order="${esc(clip.file)}" draggable="true">
+          <span class="waiting-clip-name">${esc(clip.name)}</span>
+          <button class="btn ghost" data-act="boothOrder" data-v="${esc(clip.file)}" data-dir="-1" aria-label="เลื่อน ${esc(clip.name)} ขึ้น" ${i === 0 ? 'disabled' : ''}>ขึ้น</button>
+          <button class="btn ghost" data-act="boothOrder" data-v="${esc(clip.file)}" data-dir="1" aria-label="เลื่อน ${esc(clip.name)} ลง" ${i === loop.length - 1 ? 'disabled' : ''}>ลง</button>
+        </li>`).join('')}</ol></div>` : ''}
+        </div>
         <div class="group"><h3>ระหว่างไลฟ์</h3>
         ${f('ticker', 'ข้อความอัปเดต (Ticker)', ['ทุก Scene ที่เปิด Ticker'], 'หลายข้อความคั่นด้วย | จะขึ้นทีละข้อความ')}
         ${f('brbMessage', 'ข้อความระหว่างพัก', ['BRB'], 'เช่น พักดื่มน้ำ 5 นาที แล้วกลับมาช่วงถาม-ตอบ')}</div>
@@ -815,7 +981,7 @@
       ui.waitingClipProgress = `กำลังเพิ่ม ${index + 1} / ${files.length}…`;
       render();
       try {
-        await api('/api/waiting-clip', { method: 'PUT', body: file, headers: { 'x-ix-filename': encodeURIComponent(file.name) } });
+        await api(`/api/waiting-clip?use=${ui.clipUploadUse}`, { method: 'PUT', body: file, headers: { 'x-ix-filename': encodeURIComponent(file.name) } });
         added++;
       } catch (error) {
         errors.push(error.message);
@@ -824,7 +990,7 @@
     }
     ui.waitingClipProgress = '';
     if (errors.length) toast(`เพิ่มได้ ${added} จาก ${files.length} คลิป · ${errors[0]}`, true);
-    else toast(`เพิ่มคลิปหน้ารอ ${added} ไฟล์แล้ว`);
+    else toast(`เพิ่มคลิป ${added} ไฟล์แล้ว`);
     render();
   }
 
@@ -852,9 +1018,45 @@
         queueMixerGain(v, current + Number(b.dataset.step), true);
         break;
       }
-      case 'pickWaitingClip': $('waitingClipFile').click(); break;
+      case 'pickWaitingClip':
+        ui.clipUploadUse = v === 'booth' ? 'booth' : 'waiting';
+        $('waitingClipFile').click();
+        break;
+      case 'boothView':
+        ui.booth = !ui.booth;
+        localStorage.setItem('ix-booth', ui.booth ? '1' : '0');
+        break;
+      case 'boothSettings':
+        ui.tab = 'info';
+        ui.ptab = 'more';
+        onTab();
+        render();
+        $('boothSettings')?.scrollIntoView({ block: 'start' });
+        break;
+      case 'boothLoop':
+      case 'boothTalk':
+      case 'boothReturn':
+        act(b.dataset.act);
+        break;
+      case 'boothInsert':
+        act('boothInsert', { file: v });
+        break;
+      case 'boothDisplays':
+        try { ui.boothDisplays = (await api('/api/booth-displays')).monitors; }
+        catch (error) { toast(error.message, true); }
+        break;
+      case 'boothMonitor':
+        act('boothMonitor', { on: !S.station.boothMonitor });
+        break;
+      case 'boothClip':
+        act('boothClip', { file: v, list: b.dataset.list, on: b.getAttribute('aria-pressed') !== 'true' });
+        break;
+      case 'boothOrder':
+        act('boothClip', { file: v, list: 'loop', dir: Number(b.dataset.dir) });
+        break;
       case 'pickShowPackage': $('showPackageFile').click(); break;
       case 'deleteWaitingClip':
+        if (!confirm('เอาคลิปออกจากคลังและทุกคิวที่ใช้คลิปนี้?')) break;
         try { await api(`/api/waiting-clip/${encodeURIComponent(v)}`, { method: 'DELETE' }); }
         catch (error) { toast(error.message, true); }
         break;
@@ -866,8 +1068,35 @@
         break;
       case 'ptab': ui.ptab = v; if (v === 'more' && ui.tab === 'live') ui.tab = 'info'; if (v !== 'more') ui.tab = 'live'; onTab(); break;
       case 'tool': ui.tool = v; break;
+      case 'editScenes': {
+        const L = S.live;
+        if (!ui.customSceneId) {
+          const prepared = L.studio && L.preview !== L.program ? L.preview : null;
+          ui.customSceneId = prepared || (!L.stream.active && !L.record.active ? L.program : '') || '';
+          renderSceneSetup();
+        }
+        const setup = $('customSceneSetup');
+        if (!setup) break;
+        ui.customSceneOpen = setup.open = true;
+        setup.querySelector('summary').focus({ preventScroll: true });
+        setup.scrollIntoView({ block: 'start' });
+        break;
+      }
+      case 'manualScene': {
+        if (ui.customSceneSaving) break;
+        const on = !S.scenes.find((scene) => scene.id === v)?.manual;
+        if (!on && !confirm('คืนเลย์เอาต์ฉากนี้? ตำแหน่งและสถานะการแสดงของ Source ที่โปรแกรมจัดให้จะกลับตามเลย์เอาต์สำเร็จรูป')) break;
+        ui.customSceneSaving = true;
+        b.disabled = true;
+        const result = await act('manualScene', { id: v, on });
+        ui.customSceneSaving = false;
+        b.disabled = false;
+        renderSceneLayoutMode();
+        if (result) toast(on ? 'เปิดโหมดจัดเองใน OBS แล้ว' : 'คืนเลย์เอาต์ฉากนี้แล้ว');
+        break;
+      }
       case 'scene': act('scene', { id: v }); break;
-      case 'take': act('take'); break;
+      case 'take': takePreview(); break;
       case 'studio': act('studio', { on: !S.live.studio }); break;
       case 'transition': act('transition', { kind: v }); break;
       case 'audioFade': act('audioFade', { on: !S.show.audioFade }); break;
@@ -903,7 +1132,7 @@
       case 'devDel': {
         const list = b.dataset.kind === 'guest' ? S.show.guests : S.station.devices[{ camera: 'cameras', screen: 'screens', mic: 'mics' }[b.dataset.kind]];
         const dev = list?.find((x) => x.id === v);
-        if (dev && confirm(`ลบ “${dev.name}”? จะหายจากทุก Scene ใน OBS`)) act('deviceRemove', { kind: b.dataset.kind, id: v });
+        if (dev && confirm(`ลบ “${dev.name}” จากทุกฉากใน OBS รวมถึงฉากที่จัดเอง?`)) act('deviceRemove', { kind: b.dataset.kind, id: v, everywhere: true });
         break;
       }
       case 'lt': {
@@ -993,6 +1222,10 @@
   }
   document.addEventListener('input', (e) => {
     const el = e.target;
+    if (el.form?.dataset.sceneEdit === 'createCustomScene') {
+      ui.customSceneName = el.value;
+      return;
+    }
     if (el.form?.id === 'promoForm') {
       const { url, caption } = el.form.elements;
       ui.qrDraft = { url: url.value, caption: caption.value };
@@ -1012,6 +1245,43 @@
   });
   document.addEventListener('submit', async (e) => {
     const form = e.target;
+    if (form.id === 'boothProjector') {
+      e.preventDefault();
+      if (!form.elements.display.value) return;
+      const button = form.querySelector('[type="submit"]');
+      button.disabled = true;
+      const result = await act('boothProjector', { monitorIndex: Number(form.elements.display.value) });
+      button.disabled = false;
+      if (result) toast('เปิดภาพ Program บนจอที่เลือกแล้ว');
+      return;
+    }
+    const sceneEdit = form.dataset.sceneEdit;
+    if (sceneEdit) {
+      e.preventDefault();
+      if (!ready() || S.live.install.running || ui.customSceneSaving) return;
+      const create = sceneEdit === 'createCustomScene';
+      const fields = form.elements;
+      if (!create && !fields.source) return;
+      const data = create ? { name: fields.sceneName.value } : { id: fields.sceneId.value, source: fields.source.value };
+      ui.customSceneSaving = true;
+      const button = form.querySelector('[type="submit"]');
+      button.disabled = true;
+      const result = await act(sceneEdit, data);
+      ui.customSceneSaving = false;
+      button.disabled = false;
+      if (result) {
+        if (create) {
+          ui.customSceneName = fields.sceneName.value = '';
+          ui.customSceneId = result.id;
+        } else {
+          ui.customSceneSource = fields.source.value = '';
+          ui.customSceneId = data.id;
+        }
+        toast(create ? 'สร้างฉากใน OBS แล้ว' : result.sourceHidden ? 'Source อยู่ในฉากแบบซ่อน · เปิดที่รูปตาใน OBS เมื่อพร้อม' : 'Source อยู่ในฉากแล้ว');
+      }
+      renderSceneSetup();
+      return;
+    }
     if (form.id === 'promoForm') {
       e.preventDefault();
       if (form.querySelector('[type="submit"]').disabled) return;
@@ -1054,6 +1324,7 @@
   });
   document.addEventListener('toggle', (e) => {
     if (e.target.id === 'sceneOptions' && e.target.isConnected) ui.sceneOptions = e.target.open;
+    if (e.target.id === 'customSceneSetup' && e.target.isConnected) ui.customSceneOpen = e.target.open;
     const { partnerDetails, mixerOptions: input } = e.target.dataset || {};
     if (input && e.target.isConnected) {
       if (e.target.open) mixerOptions.add(input);
@@ -1070,6 +1341,14 @@
   }, true);
   document.addEventListener('change', async (e) => {
     const el = e.target;
+    if (el.id === 'boothSponsor') { await act('boothSponsor', { id: el.value }); return; }
+    if (el.id === 'boothLocation') { await act('boothLocation', { text: el.value }); return; }
+    if (el.form?.dataset.sceneEdit === 'addSceneSource') {
+      ui.customSceneId = el.form.elements.sceneId.value;
+      ui.customSceneSource = el.form.elements.source?.value || '';
+      renderSceneLayoutMode();
+      return;
+    }
     if (el.dataset.volume || el.dataset.volumeNumber) {
       queueMixerGain(el.dataset.volume || el.dataset.volumeNumber, el.valueAsNumber, true);
       return;
@@ -1125,27 +1404,52 @@
   });
   document.addEventListener('focusout', () => setTimeout(render, 0));
 
+  let draggedClip = '';
+  document.addEventListener('dragstart', (e) => {
+    const row = e.target.closest('[data-booth-order]');
+    if (!row) return;
+    draggedClip = row.dataset.boothOrder;
+    e.dataTransfer.setData('text/plain', draggedClip);
+    e.dataTransfer.effectAllowed = 'move';
+  });
+  document.addEventListener('dragover', (e) => {
+    if (draggedClip && e.target.closest('[data-booth-order]')) e.preventDefault();
+  });
+  document.addEventListener('drop', (e) => {
+    const before = e.target.closest('[data-booth-order]')?.dataset.boothOrder;
+    if (!draggedClip || !before) return;
+    e.preventDefault();
+    if (draggedClip !== before) act('boothClip', { list: 'loop', file: draggedClip, before });
+    draggedClip = '';
+  });
+  document.addEventListener('dragend', () => { draggedClip = ''; });
+
   // Number keys select scenes, T = TAKE (computer or iPad with keyboard).
   document.addEventListener('keydown', (e) => {
     if (!S || !ready() || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
     if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName)) return;
-    if (ui.tab !== 'live') return;
-    const scene = S.scenes[Number(e.key) - 1];
+    if (ui.tab !== 'live' || ui.ptab !== 'scene' || ui.booth) return;
+    const scene = S.scenes.filter((s) => !s.custom)[Number(e.key) - 1];
     if (scene && (scene.id !== 'waiting' || S.live.waitingInstalled)) { e.preventDefault(); act('scene', { id: scene.id }); }
-    else if ((e.key === 't' || e.key === 'T') && S.live.studio) { e.preventDefault(); act('take'); }
+    else if ((e.key === 't' || e.key === 'T') && S.live.studio) { e.preventDefault(); takePreview(); }
   });
 
   // hold-to-confirm buttons
   let holdTimer = null;
+  const outputActive = (kind) => kind === 'live' ? S.live.stream.active : S.live.record.active;
+  function changeOutput(kind, on) {
+    if (!ready() || on === outputActive(kind)) return;
+    act(kind === 'live' ? 'stream' : 'record', { on });
+  }
   function startHold(kind) {
+    const on = !outputActive(kind);
     ui.holding = kind;
     render();
     clearTimeout(holdTimer);
     holdTimer = setTimeout(() => {
       ui.holding = null;
       if (navigator.vibrate) navigator.vibrate(40);
-      if (kind === 'live') act('stream', { on: !S.live.stream.active });
-      else act('record', { on: !S.live.record.active });
+      changeOutput(kind, on);
       render();
     }, 1500);
   }
@@ -1163,6 +1467,14 @@
   document.addEventListener('pointercancel', cancelHold);
   document.addEventListener('pointerout', (e) => { if (e.target.closest?.('[data-hold]') && !e.relatedTarget?.closest?.('[data-hold]')) cancelHold(); });
   document.addEventListener('contextmenu', (e) => { if (e.target.closest('[data-hold]')) e.preventDefault(); });
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-hold]');
+    if (!b || b.disabled || e.detail !== 0 || !ready()) return;
+    const kind = b.dataset.hold;
+    const on = !outputActive(kind);
+    const label = kind === 'live' ? (on ? 'เริ่มไลฟ์' : 'จบไลฟ์') : (on ? 'เริ่มอัดวิดีโอ' : 'หยุดอัดวิดีโอ');
+    if (confirm(`${label}?`)) changeOutput(kind, on);
+  });
 
   // ---------- loaders ----------
   async function loadPairing() {
@@ -1194,6 +1506,29 @@
   const monitorWipe = mountLogoWipe($('secMonitor'));
   const monitorVisible = () => document.visibilityState === 'visible' && ui.tab === 'live' && ui.ptab !== 'audio' && window.innerWidth > 760;
   let lastUrl = null, monitorRequest = null, monitorWipeId = 0, wipePlaying = false;
+  let previewScene = null, previewUrl = null;
+
+  async function pollPreview() {
+    const name = previewScene;
+    if (name && document.visibilityState === 'visible' && ui.tab === 'live' && ui.ptab === 'scene') {
+      try {
+        const res = await fetch(`/api/preview.jpg?scene=${encodeURIComponent(name)}`, {
+          headers: { 'x-ix-token': TOKEN }, signal: AbortSignal.timeout(1500)
+        });
+        if (res.ok && res.status !== 204 && name === previewScene) {
+          const url = URL.createObjectURL(await res.blob());
+          if (name === previewScene) {
+            $('previewImg').src = url;
+            $('previewImg').hidden = false;
+            $('previewEmpty').hidden = true;
+            if (previewUrl) URL.revokeObjectURL(previewUrl);
+            previewUrl = url;
+          } else URL.revokeObjectURL(url);
+        }
+      } catch {}
+    }
+    setTimeout(pollPreview, 1100);
+  }
 
   async function updateProgramImage() {
     if (monitorRequest || !monitorVisible() || !ready()) return false;
@@ -1331,5 +1666,6 @@
   else {
     connect();
     pollProgram();
+    pollPreview();
   }
 })();

@@ -8,6 +8,10 @@
 .ix-wipe .w2 { background: var(--blue); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2.78%; }
 .ix-wipe .w2 .mark { width: 11.46%; aspect-ratio: 1; }
 .ix-wipe .w2 .word { width: 18.75%; aspect-ratio: 9; }
+.ix-wipe .w2 .sponsor { width: 16.67%; aspect-ratio: 8 / 3; padding: .83% 1.25%; border-radius: 6% / 16%; background: #fff; box-sizing: border-box; }
+.ix-wipe .w2 .sponsor[hidden] { display: none; }
+.ix-wipe .w2 .sponsor img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.ix-wipe.play .sponsor { animation: ix-wipe-word 1000ms both; }
 .ix-wipe.play .w1 { animation: ix-wipe-w1 1000ms both; }
 .ix-wipe.play .w2 { animation: ix-wipe-w2 1000ms both; }
 .ix-wipe.play .mark { animation: ix-wipe-mark 1000ms both; }

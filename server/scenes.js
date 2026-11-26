@@ -16,6 +16,12 @@ export const SCENES = [
 export const sceneById = (id) => SCENES.find((s) => s.id === id);
 export const sceneByObsName = (name) => SCENES.find((s) => s.obs === name);
 
+export const BOOTH_DECKS = ['A', 'B'].map((deck) => ({
+  id: `booth-${deck.toLowerCase()}`, obs: `IX · Booth ${deck}`, input: `IX Booth Clip ${deck}`
+}));
+// One Browser Source shared by both deck scenes, so its graphics stay put across a deck switch.
+export const BOOTH_OVERLAY = 'IX Overlay · Booth';
+
 export const SRC = {
   music: 'IX Music',
   transition: 'IX Transition',

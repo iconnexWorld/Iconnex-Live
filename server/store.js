@@ -45,6 +45,7 @@ const DEFAULT_SHOW = () => ({
   ],
   partners: [],
   waitingClips: [],
+  booth: { loop: [], inserts: [], sponsorId: '' },
   partnerMode: 'bar',
   partnerSpeed: 30,
   lowerThirdSeconds: 8,
@@ -66,6 +67,8 @@ const DEFAULT_STATION = () => ({
   overlayKey: newToken(),
   devices: defaultDevices(),
   mixerChannels: [],
+  manualScenes: [],
+  boothMonitor: false,
   preferredNet: ''
 });
 

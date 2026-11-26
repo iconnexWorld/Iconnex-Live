@@ -55,8 +55,14 @@
       <div class="col-main">
         <div class="card sec-scenes" id="secScenes">
           <div id="sceneProgram"></div>
+          <section class="take-row" id="scenePreview" aria-label="ฉากถัดไป" hidden>
+            <div class="preview-frame"><img id="previewImg" alt="" hidden><span id="previewEmpty">รอภาพจาก OBS</span></div>
+            <div class="preview-info" role="status"><span class="small">ฉากถัดไป</span><b id="previewName"></b></div>
+            <button id="takePreview" data-act="take" type="button">TAKE</button>
+          </section>
           <section class="quick-audio" id="quickAudio" aria-label="ไมค์ที่คุมจากหน้า Scene"></section>
           <div class="scene-controls" id="sceneControls"></div>
+          <div id="sceneSetup"></div>
         </div>
         <div class="card sec-audio" id="secAudio"></div>
       </div>

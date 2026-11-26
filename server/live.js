@@ -1,12 +1,13 @@
 // The live controller: owns runtime state, turns panel actions into OBS
 // requests, and mirrors OBS events back into state for every client.
 import fs from 'node:fs';
-import { COLLECTION, SCENES, SRC, sceneById, sceneByObsName } from './scenes.js';
+import { BOOTH_DECKS, BOOTH_OVERLAY, COLLECTION, PRES_CAM_SCENE, SCENES, SRC, sceneById, sceneByObsName } from './scenes.js';
 import { Installer, FX, COMP_PRESETS } from './installer.js';
 import { DEVICE_KINDS, CAMERA_RES, TALK_MAX, MANAGED_INPUT, newDevice, resolveLayout } from './devices.js';
 import { pngHasPicture } from './png.js';
 import { SCENE_AUDIO_FADE_MS, SceneAudioFade } from './scene-audio.js';
 import { newId, removePartnerLogo } from './store.js';
+import { BoothPlayback } from './booth.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const WIPE_COVER_MS = 450; // after full cover, with room for the browser's next frame
@@ -18,11 +19,13 @@ const WAITING_AUDIO_PREROLL_MS = 250;
 const WAITING_FADE_DELAY_MS = 90; // OBS activates the Browser Source's audio after the native fade starts.
 const WAITING_AUDIO = SRC.overlay('waiting');
 const WAITING_SCENE = sceneById('waiting').obs;
-const SILENT_OVERLAYS = new Set(SCENES.filter(({ id }) => id !== 'waiting').map(({ id }) => SRC.overlay(id)));
+const SILENT_OVERLAYS = new Set([...SCENES.filter(({ id }) => id !== 'waiting').map(({ id }) => SRC.overlay(id)), BOOTH_OVERLAY]);
+const MANAGED_GRAPHICS = new Set([...SILENT_OVERLAYS, WAITING_AUDIO, SRC.transition, ...BOOTH_DECKS.map((deck) => deck.input)]);
 const MIXER_COLORS = new Set(['blue', 'teal', 'amber', 'violet', 'rose', 'slate']);
 const MONITOR_TYPES = new Set(['OBS_MONITORING_TYPE_NONE', 'OBS_MONITORING_TYPE_MONITOR_ONLY', 'OBS_MONITORING_TYPE_MONITOR_AND_OUTPUT']);
 const MIC_COLORS = ['teal', 'violet', 'rose', 'amber', 'blue', 'slate'];
 const meterDb = (mul) => mul > 0 ? Math.max(-60, Math.floor(20 * Math.log10(mul))) : -60;
+const customSceneId = (name, uuid) => uuid ? `obs:${uuid}` : `obs-name:${encodeURIComponent(name)}`;
 
 export class Live {
   constructor({ store, obs, hub, urls }) {
@@ -30,17 +33,21 @@ export class Live {
     this.obs = obs;
     this.hub = hub;
     this.urls = urls; // { overlay(sceneId), transition }
-    this.installer = new Installer(obs);
+    this.installer = new Installer(obs, (id) => this.isManualScene(id));
     this.sceneAudio = new SceneAudioFade(obs);
+    this.booth = new BoothPlayback(this);
     this.globalAudio = new Set();
     this.state = {
       obs: obs.status,
       installed: false,
       waitingInstalled: false,
       collection: null,
+      customScenes: [],
+      sceneSources: [],
       program: null, // scene id or null
       programName: null,
       preview: null,
+      previewName: null,
       studio: false,
       stream: { active: false, timecode: '' },
       record: { active: false, timecode: '' },
@@ -67,6 +74,7 @@ export class Live {
     obs.on('status', (s) => this.set({ obs: s }));
     obs.on('connected', async () => {
       await this.refreshAll().catch((e) => console.warn('[obs] refresh', e.message));
+      await this.booth.recover();
       await this.sceneAudio.recover(this.state.audio.map((channel) => channel.name));
       // Once per app start: reload overlay pages so OBS runs this version's code.
       if (!this.overlaysReloaded && this.state.installed) {
@@ -88,13 +96,15 @@ export class Live {
       }
     });
     obs.on('disconnected', () => {
+      this.booth.cancelPending();
       this._currentTransition = this._transitions = null;
+      this.collectionChanging = false;
       this.sceneRefresh++;
       this.audioRefresh++;
       this.events.stream++;
       this.events.record++;
       this.levels = {};
-      this.set({ installed: false, waitingInstalled: false, audio: [] });
+      this.set({ installed: false, waitingInstalled: false, customScenes: [], sceneSources: [], audio: [] });
     });
     obs.on('event', (type, data) => {
       if (type === 'CurrentSceneTransitionChanged') this._currentTransition = null;
@@ -115,6 +125,19 @@ export class Live {
     this.hub.changed();
   }
 
+  sceneId(name, customScenes = this.state.customScenes) {
+    return sceneByObsName(name)?.id ?? BOOTH_DECKS.find((deck) => deck.obs === name)?.id
+      ?? customScenes?.find((scene) => scene.obs === name)?.id ?? null;
+  }
+
+  sceneTarget(id) {
+    return sceneById(id) ?? this.state.customScenes?.find((scene) => scene.id === id);
+  }
+
+  isManualScene(id) {
+    return this.store.station?.manualScenes?.includes(id) === true;
+  }
+
   /** Public snapshot for clients. Never includes passwords or tokens. */
   snapshot(role) {
     const { show, station } = this.store;
@@ -122,21 +145,27 @@ export class Live {
       const { program, preview, studio, lowerThird, countdown, waitingPlayback, audio } = this.state;
       const partners = show.partners.map(({ id, name, tier, on, logo }) => ({ id, name, tier, on, logo }));
       const waitingClipAudio = audio.some((channel) => channel.name === WAITING_AUDIO && !channel.muted);
-      return { show: { ...show, partners }, live: { program, preview, studio, lowerThird, countdown, waitingClipAudio, waitingPlayback, down: this.state.down, layout: this.layout() } };
+      const waitingClips = show.waitingClips?.filter((clip) => clip.waiting !== false);
+      return { show: { ...show, waitingClips, partners }, live: { program, preview, studio, lowerThird, countdown, waitingClipAudio, waitingPlayback, down: this.state.down, layout: this.layout(), manualScenes: station.manualScenes || [], booth: this.booth?.onAir() ?? null } };
     }
     const mixer = new Map(station.mixerChannels.map((channel) => [channel.input, channel]));
     const audio = this.state.audio.map((channel) => {
       const custom = mixer.get(channel.name);
       return { ...channel, alias: custom?.alias || '', color: custom?.color || '', hidden: !!custom?.hidden };
     });
+    const { customScenes = [], ...state } = this.state;
     return {
       show,
-      live: { ...this.state, audio, layout: this.layout() },
+      live: { ...state, audio, layout: this.layout(), booth: this.booth?.snapshot() },
       limits: Object.fromEntries(Object.entries(DEVICE_KINDS).map(([k, v]) => [k, v.max])),
-      scenes: SCENES.map(({ id, th, en }) => ({ id, th, en })),
+      scenes: [
+        ...SCENES.map(({ id, th, en }) => ({ id, th, en, manual: this.isManualScene(id) })),
+        ...customScenes.map(({ id, obs }) => ({ id, th: obs, custom: true }))
+      ],
       station: {
         obs: { host: station.obs.host, port: station.obs.port, hasPassword: !!station.obs.password },
         devices: station.devices,
+        boothMonitor: !!station.boothMonitor,
         httpPort: station.httpPort,
         music: this.store.musicFile()?.split(/[\\/]/).pop() || null
       }
@@ -146,36 +175,43 @@ export class Live {
   // ---------- OBS state sync ----------
 
   async refreshAll() {
+    if (this.collectionChanging) return;
     const obs = this.obs;
     const generation = ++this.sceneRefresh;
     const since = { ...this.events };
-    const [collection, sceneList, current, studio, stream, record] = await Promise.all([
-      obs.call('GetSceneCollectionList'), obs.call('GetSceneList'), obs.call('GetCurrentProgramScene'),
+    const [collection, sceneList, studio, stream, record] = await Promise.all([
+      obs.call('GetSceneCollectionList'), obs.call('GetSceneList'),
       obs.call('GetStudioModeEnabled'), obs.call('GetStreamStatus'), obs.call('GetRecordStatus')
     ]);
     const { currentSceneCollectionName } = collection;
     const { scenes } = sceneList;
     const names = new Set(scenes.map((s) => s.sceneName));
     const installed = currentSceneCollectionName === COLLECTION && SCENES.every((s) => s.id === 'waiting' || names.has(s.obs));
-    const { currentProgramSceneName } = current;
+    const customScenes = currentSceneCollectionName === COLLECTION
+      ? scenes.filter(({ sceneName }) => sceneName !== PRES_CAM_SCENE && !sceneByObsName(sceneName) && !BOOTH_DECKS.some((deck) => deck.obs === sceneName))
+        .sort((a, b) => a.sceneIndex - b.sceneIndex)
+        .map(({ sceneName, sceneUuid }) => ({ id: customSceneId(sceneName, sceneUuid), obs: sceneName, uuid: sceneUuid }))
+      : [];
+    const currentProgramSceneName = sceneList.currentProgramSceneName
+      ?? (await obs.call('GetCurrentProgramScene')).currentProgramSceneName;
     const { studioModeEnabled } = studio;
-    let preview = null;
-    if (studioModeEnabled) {
-      const p = await obs.call('GetCurrentPreviewScene').catch(() => null);
-      preview = p ? sceneByObsName(p.currentPreviewSceneName)?.id ?? null : null;
-    }
+    const previewName = studioModeEnabled
+      ? sceneList.currentPreviewSceneName ?? (await obs.call('GetCurrentPreviewScene').catch(() => null))?.currentPreviewSceneName ?? null
+      : null;
     if (generation !== this.sceneRefresh) return;
     const patch = {
       installed,
       waitingInstalled: installed && names.has(sceneById('waiting').obs),
-      collection: currentSceneCollectionName
+      collection: currentSceneCollectionName,
+      customScenes
     };
     if (since.scene === this.events.scene) Object.assign(patch, {
-      program: sceneByObsName(currentProgramSceneName)?.id ?? null,
       programName: currentProgramSceneName,
       studio: studioModeEnabled,
-      preview
+      previewName
     });
+    patch.program = this.sceneId(Object.hasOwn(patch, 'programName') ? patch.programName : this.state.programName, customScenes);
+    patch.preview = this.sceneId(Object.hasOwn(patch, 'previewName') ? patch.previewName : this.state.previewName, customScenes);
     if (since.stream === this.events.stream) patch.stream = { active: stream.outputActive, timecode: stream.outputTimecode || '' };
     if (since.record === this.events.record) patch.record = { active: record.outputActive, timecode: record.outputTimecode || '' };
     this.set(patch);
@@ -197,6 +233,7 @@ export class Live {
       [special.mic1, 'ไมค์ OBS 1'], [special.mic2, 'ไมค์ OBS 2'],
       [special.mic3, 'ไมค์ OBS 3'], [special.mic4, 'ไมค์ OBS 4'],
       [SRC.music, 'เพลงรอ'], [WAITING_AUDIO, 'เสียงคลิป Waiting'],
+      ...BOOTH_DECKS.map((deck) => [deck.input, `คลิปบูธ ${deck.input.at(-1)}`]),
       ...cameras.map((c) => [c.obs, `เสียง${c.name}`]), ...guests.map((g) => [g.obs, g.name])
     ].filter(([name]) => name));
     const globals = new Set(Object.values(special).filter(Boolean));
@@ -228,7 +265,10 @@ export class Live {
     }));
     if (this.audioRefresh === generation) {
       this.globalAudio = globals;
-      this.set({ audio: channels.filter(Boolean) });
+      const sceneSources = this.state.collection === COLLECTION
+        ? [...kinds.keys()].filter((name) => !MANAGED_GRAPHICS.has(name) && !globals.has(name)).sort((a, b) => a.localeCompare(b))
+        : [];
+      this.set({ audio: channels.filter(Boolean), sceneSources });
     }
   }
 
@@ -256,7 +296,14 @@ export class Live {
 
   updateAudio(name, patch) {
     if (this.state.audio.some((a) => a.name === name)) {
-      this.set({ audio: this.state.audio.map((a) => a.name === name ? { ...a, ...patch } : a) });
+      const update = { audio: this.state.audio.map((a) => a.name === name ? { ...a, ...patch } : a) };
+      const safe = this.state.safe;
+      if (safe?.active && !safe.pending && typeof patch.muted === 'boolean' && Object.hasOwn(safe.prevMutes, name)) {
+        const unmuted = safe.unmuted.filter((input) => input !== name);
+        if (!patch.muted) unmuted.push(name);
+        update.safe = { ...safe, unmuted, unverified: safe.unverified.filter((input) => input !== name) };
+      }
+      this.set(update);
     }
   }
 
@@ -264,15 +311,22 @@ export class Live {
     switch (type) {
       case 'CurrentProgramSceneChanged':
         this.events.scene++;
-        this.set({ program: sceneByObsName(d.sceneName)?.id ?? null, programName: d.sceneName });
+        this.set({
+          program: this.sceneId(d.sceneName), programName: d.sceneName,
+          ...(this.state.safe?.active && !this.state.safe.pending ? {
+            safe: { ...this.state.safe, sceneFailed: d.sceneName !== sceneById('brb').obs }
+          } : {})
+        });
+        this.booth?.programChanged(d.sceneName);
         break;
       case 'CurrentPreviewSceneChanged':
         this.events.scene++;
-        this.set({ preview: sceneByObsName(d.sceneName)?.id ?? null });
+        this.set({ preview: this.sceneId(d.sceneName), previewName: d.sceneName });
         break;
       case 'StudioModeStateChanged':
         this.events.scene++;
-        this.set(d.studioModeEnabled ? { studio: true } : { studio: false, preview: null });
+        this.set(d.studioModeEnabled ? { studio: true } : { studio: false, preview: null, previewName: null });
+        if (d.studioModeEnabled) this.refreshAll().catch(() => {});
         break;
       case 'StreamStateChanged':
         this.events.stream++;
@@ -301,12 +355,23 @@ export class Live {
         this.levelsDirty = true;
         break;
       }
+      case 'CurrentSceneCollectionChanging':
+        this.collectionChanging = true;
+        this.sceneRefresh++;
+        this.audioRefresh++;
+        this.set({ installed: false, waitingInstalled: false, customScenes: [], sceneSources: [] });
+        break;
       case 'CurrentSceneCollectionChanged':
+        this.collectionChanging = false;
+        // Fall through to refresh the new collection.
+      case 'SceneNameChanged':
       case 'SceneListChanged':
+        if (!this.state.install.running) this.refreshAll().catch(() => {});
+        break;
       case 'InputCreated':
       case 'InputRemoved':
       case 'InputNameChanged':
-        this.refreshAll().catch(() => {});
+        if (!this.collectionChanging && !this.state.install.running) this.refreshAudio().catch(() => {});
         break;
       case 'SourceFilterEnableStateChanged':
       case 'SourceFilterSettingsChanged':
@@ -319,6 +384,9 @@ export class Live {
         if (/^IX Guest( |$)/.test(d.inputName) || Object.hasOwn(d.inputSettings || {}, 'reroute_audio')) {
           this.refreshAudio().catch(() => {});
         }
+        break;
+      case 'MediaInputPlaybackEnded':
+        if (this.booth?.current?.deck.input === d.inputName) this.booth.poll();
         break;
     }
   }
@@ -343,6 +411,7 @@ export class Live {
       this.set(patch);
     } catch {}
     if (++this.pollTick % 2 === 0) await this.probeCameras().catch(() => {});
+    await this.booth?.poll();
   }
 
   /** A used camera whose picture is fully transparent (or that OBS cannot capture) counts as down.
@@ -351,7 +420,9 @@ export class Live {
     if (!this.state.installed) return this.state.down.length && this.set({ down: [] });
     const layout = this.layout();
     const picked = new Set(this.store.station.devices.cameras.filter((c) => c.device).map((c) => c.id));
-    const used = new Map([layout.camera, ...layout.talk.filter((b) => b.kind === 'camera')].filter((c) => c && picked.has(c.id)).map((c) => [c.id, c.obs]));
+    const usedCameras = this.isManualScene('talk') ? [] : layout.talk.filter((b) => b.kind === 'camera');
+    if (!this.isManualScene('main') || !this.isManualScene('presentation')) usedCameras.push(layout.camera);
+    const used = new Map(usedCameras.filter((c) => c && picked.has(c.id)).map((c) => [c.id, c.obs]));
     const down = [];
     for (const [id, obs] of used) {
       const ok = await this.obs.call('GetSourceScreenshot', { sourceName: obs, imageFormat: 'png', imageWidth: 16, imageHeight: 9 })
@@ -394,9 +465,23 @@ export class Live {
     });
   }
 
+  /** Play the Logo Wipe; with `cover` resolve once it fully covers the picture. */
+  async startWipe(cover = true) {
+    const at = Date.now();
+    this.wipeUntil = at + WIPE_DURATION_MS + WIPE_RENDER_MARGIN_MS;
+    this.hub.send('wipe', { at, duration: WIPE_DURATION_MS + WIPE_RENDER_MARGIN_MS });
+    if (cover) await sleep(WIPE_COVER_MS);
+  }
+
   /** Run the configured picture and audio transition around the Program switch. */
   async withTransition(go, from, to) {
-    const { transition, audioFade, waitingClips } = this.store.show;
+    const { transition: selected, audioFade, waitingClips } = this.store.show;
+    // Only automatically arranged scenes can guarantee the full-screen Logo Wipe source.
+    const needsFade = (name) => {
+      const scene = sceneByObsName(name);
+      return name && (!scene || this.isManualScene(scene.id));
+    };
+    const transition = selected === 'wipe' && [from, to].some(needsFade) ? 'fade' : selected;
     const wipe = transition === 'wipe';
     const fadeMs = transition === 'fade' ? SCENE_AUDIO_FADE_MS : wipe && audioFade ? WIPE_AUDIO_OVERLAP_MS : 0;
     const overlap = fadeMs > 0 && await this.useTransition('fade_transition', fadeMs);
@@ -412,7 +497,7 @@ export class Live {
       )).map(({ name }) => name))
       : null;
     const plan = targets?.size ? await this.sceneAudio.plan(from, to, targets) : null;
-    const cueWaiting = (audioFade || overlap) && waitingClips?.length && (enteringWaiting || leavingWaiting);
+    const cueWaiting = (audioFade || overlap) && waitingClips?.some((clip) => clip.waiting !== false) && (enteringWaiting || leavingWaiting);
     let prerollStarted = cueWaiting && enteringWaiting ? Date.now() : null;
     try {
       if (prerollStarted) this.set({ waitingPlayback: 'preroll' });
@@ -425,9 +510,7 @@ export class Live {
         prerollStarted = Date.now();
       }
       if (wipe) {
-        const at = Date.now();
-        this.wipeUntil = at + WIPE_DURATION_MS + WIPE_RENDER_MARGIN_MS;
-        this.hub.send('wipe', { at, duration: WIPE_DURATION_MS + WIPE_RENDER_MARGIN_MS });
+        this.startWipe(false);
         if (!overlap && outgoing.length) {
           await sleep(WIPE_COVER_MS - SCENE_AUDIO_FADE_MS);
           await this.sceneAudio.ramp(outgoing, false);
@@ -464,19 +547,23 @@ export class Live {
   }
 
   switchProgram(id) {
-    const s = sceneById(id);
-    if (!s) throw new Error('ไม่รู้จัก Scene นี้');
     return this.changeProgram(async () => {
+      const s = this.sceneTarget(id);
+      if (!s) throw new Error('ไม่พบฉากนี้ใน OBS');
+      if (this.restoringScene === id) throw new Error('รอคืนเลย์เอาต์ของฉากนี้ให้เสร็จก่อน');
       const current = async () => (await this.obs.call('GetCurrentProgramScene')).currentProgramSceneName;
       const from = await current();
-      if (from === s.obs) return;
+      if (from === s.obs) {
+        if (this.state.programName !== s.obs) this.set({ program: id, programName: s.obs });
+        return;
+      }
       const go = () => this.obs.call('SetCurrentProgramScene', { sceneName: s.obs });
       await this.withTransition(go, from, s.obs);
       // Confirm after the handover so OBS never receives a second cut during its fade.
       if (this.state.programName !== s.obs) {
         if (await current() !== s.obs) {
           await go();
-          if (this.state.programName !== s.obs && await current() !== s.obs) return;
+          if (this.state.programName !== s.obs && await current() !== s.obs) throw new Error('OBS ยังไม่ยืนยันการสลับฉาก');
         }
         if (this.state.programName !== s.obs) this.set({ program: id, programName: s.obs });
       }
@@ -490,7 +577,7 @@ export class Live {
 
   /** Template or Show Package import: only while nothing is on air or being built. */
   assertCanReplaceShow(what) {
-    if (this.state.stream.active || this.state.record.active || this.state.install.running) {
+    if (this.state.stream.active || this.state.record.active || this.state.install.running || this.booth?.busy || this.booth?.current) {
       throw Object.assign(new Error(`${what}ได้เมื่อไม่ได้ไลฟ์ อัดวิดีโอ หรือติดตั้ง Scene`), { statusCode: 409 });
     }
   }
@@ -503,6 +590,47 @@ export class Live {
 
   // ---------- actions from the Control Panel ----------
 
+  async editScene(a) {
+    if (!this.state.installed || this.collectionChanging) throw new Error('เปิด Scene collection “Iconnex Live” และติดตั้ง Scene ก่อน');
+    if (this.sceneEditing || this.restoringScene || this.state.install.running) throw new Error('รอให้ OBS ทำงานปัจจุบันเสร็จก่อน');
+    this.sceneEditing = true;
+    try {
+      if (a.type === 'createCustomScene') {
+        const name = typeof a.name === 'string' ? a.name.trim() : '';
+        if (!name || name.length > 100 || !name.isWellFormed() || /[\u0000-\u001f\u007f]/.test(name)) throw new Error('ใส่ชื่อฉากหนึ่งบรรทัด ความยาว 1–100 ตัวอักษร');
+        if (name === PRES_CAM_SCENE || sceneByObsName(name) || this.sceneId(name)) throw new Error('มีฉากชื่อนี้แล้ว');
+        const { sceneUuid } = await this.obs.call('CreateScene', { sceneName: name });
+        await this.refreshAll().catch(() => {});
+        return { id: customSceneId(name, sceneUuid) };
+      }
+      const scene = this.sceneTarget(a.id);
+      if (!scene || (a.id === 'waiting' && !this.state.waitingInstalled)) throw new Error('ไม่พบฉากนี้ใน OBS');
+      if (!this.state.sceneSources.includes(a.source)) throw new Error('ไม่พบ Source นี้ใน OBS');
+      const target = scene.uuid ? { sceneUuid: scene.uuid } : { sceneName: scene.obs };
+      const { sceneItems } = await this.obs.call('GetSceneItemList', target);
+      if (!this.state.installed || !this.sceneTarget(scene.id)) throw new Error('ฉากใน OBS เปลี่ยนแล้ว ลองเลือกใหม่');
+      const existing = sceneItems.find(({ sourceName }) => sourceName === a.source);
+      if (existing) return { sourceHidden: existing.sceneItemEnabled === false };
+      const sourceHidden = Boolean(this.state.stream?.active || this.state.record?.active);
+      const wipe = sceneItems.find(({ sourceName }) => sourceName === SRC.transition);
+      const { sceneItemId } = await this.obs.call('CreateSceneItem', { ...target, sourceName: a.source, sceneItemEnabled: !wipe && !sourceHidden });
+      if (wipe) {
+        // Insert below Logo Wipe before showing the new source on air.
+        const item = { ...target, sceneItemId };
+        try {
+          await this.obs.call('SetSceneItemIndex', { ...item, sceneItemIndex: wipe.sceneItemIndex });
+          if (!sourceHidden) await this.obs.call('SetSceneItemEnabled', { ...item, sceneItemEnabled: true });
+        } catch (error) {
+          if (this.state.installed) await this.obs.call('RemoveSceneItem', item).catch(() => {});
+          throw error;
+        }
+      }
+      return { sourceHidden };
+    } finally {
+      this.sceneEditing = false;
+    }
+  }
+
   async action(a) {
     if (this.state.install?.running && ['scene', 'take', 'studio', 'stream', 'record', 'safe'].includes(a.type)) {
       throw new Error('รอให้ติดตั้ง Scene เสร็จก่อน');
@@ -514,25 +642,149 @@ export class Live {
         this.store.loadDemoShow();
         return this.showReplaced();
       }
+      case 'createCustomScene':
+      case 'addSceneSource':
+      case 'addCustomSceneSource':
+        return this.editScene(a);
+      case 'boothClip': {
+        const clip = show.waitingClips.find((item) => item.file === a.file);
+        if (!clip || !['waiting', 'loop', 'inserts'].includes(a.list)) throw new Error('ไม่พบคลิปในคลัง');
+        if (a.list === 'waiting') {
+          if (typeof a.on !== 'boolean') throw new Error('เลือกว่าจะให้คลิปขึ้นหน้ารอหรือไม่');
+          const previous = clip.waiting;
+          clip.waiting = a.on;
+          try { return this.showSaved(); }
+          catch (error) { clip.waiting = previous; throw error; }
+        }
+        const previous = show.booth[a.list];
+        const list = [...previous];
+        if (typeof a.on === 'boolean') {
+          if (a.on && !list.includes(a.file)) list.push(a.file);
+          show.booth[a.list] = a.on ? list : list.filter((file) => file !== a.file);
+        } else if (a.list === 'loop' && [-1, 1].includes(a.dir)) {
+          const index = list.indexOf(a.file);
+          const to = index + a.dir;
+          if (index >= 0 && to >= 0 && to < list.length) [list[index], list[to]] = [list[to], list[index]];
+          show.booth.loop = list;
+        } else if (a.list === 'loop' && a.before !== a.file && list.includes(a.file) && list.includes(a.before)) {
+          const ordered = list.filter((file) => file !== a.file);
+          ordered.splice(ordered.indexOf(a.before), 0, a.file);
+          show.booth.loop = ordered;
+        }
+        try { return this.showSaved(); }
+        catch (error) { show.booth[a.list] = previous; throw error; }
+      }
+      case 'boothSponsor': {
+        if (a.id !== '' && !show.partners.some((partner) => partner.id === a.id && partner.on && partner.logo)) {
+          throw new Error('เลือก Partner ที่เปิดใช้งานและมีโลโก้');
+        }
+        const previous = show.booth.sponsorId;
+        show.booth.sponsorId = a.id;
+        try { return this.showSaved(); }
+        catch (error) { show.booth.sponsorId = previous; throw error; }
+      }
+      case 'boothLocation': {
+        if (typeof a.text !== 'string' || a.text.length > 80) throw new Error('ชื่องานยาวเกิน 80 ตัวอักษร');
+        const previous = show.booth.location;
+        show.booth.location = a.text.trim();
+        try { return this.showSaved(); }
+        catch (error) { show.booth.location = previous; throw error; }
+      }
+      case 'boothMonitor': {
+        if (typeof a.on !== 'boolean' || this.booth.busy || this.booth.current) throw new Error('กลับจากคลิปก่อนเปลี่ยนเสียงหน้างาน');
+        const previous = this.store.station.boothMonitor;
+        this.store.station.boothMonitor = a.on;
+        try { this.store.saveStation(); }
+        catch (error) { this.store.station.boothMonitor = previous; throw error; }
+        this.hub.changed();
+        return;
+      }
+      case 'boothLoop':
+      case 'boothInsert':
+        if (!this.state.installed || this.state.install.running) throw new Error('เชื่อมต่อ OBS และติดตั้ง Scene ก่อนเล่นคลิปบูธ');
+        if (this.state.safe.active || this.safeChange) throw new Error('ออกจาก Safe ก่อนเล่นคลิป');
+        return this.booth.start(a.type === 'boothLoop' ? 'loop' : 'insert', a.file);
+      case 'boothReturn':
+        return this.booth.returnToInterview();
+      case 'boothTalk':
+        if (!this.state.installed || this.state.install.running || this.state.safe.active || this.safeChange) {
+          throw new Error('เชื่อมต่อ OBS และออกจาก Safe ก่อนขึ้นฉากสัมภาษณ์');
+        }
+        this.booth.cancelPending();
+        return this.switchProgram('main');
+      case 'boothProjector': {
+        if (!Number.isInteger(a.monitorIndex) || a.monitorIndex < 0) throw new Error('เลือกจอใหญ่ที่จะใช้');
+        const { monitors } = await this.obs.call('GetMonitorList');
+        if (!monitors.some((monitor) => monitor.monitorIndex === a.monitorIndex)) throw new Error('ไม่พบจอที่เลือกใน OBS');
+        return this.obs.call('OpenVideoMixProjector', { videoMixType: 'OBS_WEBSOCKET_VIDEO_MIX_TYPE_PROGRAM', monitorIndex: a.monitorIndex });
+      }
+      case 'manualScene': {
+        const scene = sceneById(a.id);
+        if (!scene || typeof a.on !== 'boolean') throw new Error('เลือกฉากสำเร็จรูปที่จะจัดเอง');
+        if (!this.state.installed || (a.id === 'waiting' && !this.state.waitingInstalled)) throw new Error('ติดตั้งฉากใน OBS ก่อน');
+        if (this.state.install.running) throw new Error('รอให้ซ่อม Scene เสร็จก่อน');
+        return this.queueDevices(async () => {
+          if (!this.state.installed) throw new Error('เชื่อมต่อ OBS และเปิด collection Iconnex Live ก่อน');
+          const { station } = this.store;
+          const previous = station.manualScenes || [];
+          if (previous.includes(a.id) === a.on) return;
+          const next = previous.filter((id) => id !== a.id);
+          if (a.on) next.push(a.id);
+          else {
+            this.restoringScene = a.id;
+            try {
+              await this.programChange?.catch(() => {});
+              if (this.state.stream?.active || this.state.record?.active) {
+                const { currentProgramSceneName } = await this.obs.call('GetCurrentProgramScene');
+                if (currentProgramSceneName === scene.obs) throw new Error('สลับไปฉากอื่นก่อนคืนเลย์เอาต์ของฉากที่กำลังออกอากาศ');
+              }
+              await this.installer.restoreScene(scene, this.installContext());
+            } finally {
+              this.restoringScene = null;
+            }
+          }
+          station.manualScenes = next;
+          try { this.store.saveStation(); }
+          catch (error) { station.manualScenes = previous; throw error; }
+          this.hub.changed();
+        });
+      }
       case 'scene': {
-        const target = sceneById(a.id);
+        const target = this.sceneTarget(a.id);
         if (!target) throw new Error('ไม่รู้จัก Scene นี้');
+        if (this.restoringScene === a.id) throw new Error('รอคืนเลย์เอาต์ของฉากนี้ให้เสร็จก่อน');
         if (a.id === 'waiting' && !this.state.waitingInstalled) throw new Error('ติดตั้ง Scene Waiting ในแท็บตั้งค่าก่อน');
         await this.safeChange?.catch(() => {});
-        // Picking a scene during Safe leaves Safe: give the mics back too.
-        if (this.state.safe.active) await this.leaveSafeAudio();
         if (this.state.studio) return this.obs.call('SetCurrentPreviewScene', { sceneName: target.obs });
-        return this.switchProgram(a.id);
+        this.booth?.cancelPending();
+        await this.switchProgram(a.id);
+        if (a.id !== 'brb' && this.state.safe.active) await this.leaveSafeAudio();
+        return;
       }
-      case 'take':
+      case 'take': {
+        await this.safeChange?.catch(() => {});
+        this.booth?.cancelPending();
         return this.changeProgram(async () => {
-          const go = () => this.obs.call('TriggerStudioModeTransition');
-          if (!show.audioFade && show.transition !== 'fade') return this.withTransition(go);
+          const currentPreview = async () => (await this.obs.call('GetCurrentPreviewScene')).currentPreviewSceneName;
           const [program, preview] = await Promise.all([
-            this.obs.call('GetCurrentProgramScene'), this.obs.call('GetCurrentPreviewScene')
+            this.obs.call('GetCurrentProgramScene'), currentPreview()
           ]);
-          return this.withTransition(go, program.currentProgramSceneName, preview.currentPreviewSceneName);
+          const changed = () => new Error('ฉาก Preview เปลี่ยนแล้ว · ตรวจภาพก่อนกด TAKE อีกครั้ง');
+          if (!preview || (a.preview != null && a.preview !== preview)) throw changed();
+          if (this.restoringScene && this.sceneId(preview) === this.restoringScene) throw new Error('รอคืนเลย์เอาต์ของฉากนี้ให้เสร็จก่อน');
+          const go = async () => {
+            if (await currentPreview() !== preview) throw changed();
+            await this.obs.call('TriggerStudioModeTransition');
+          };
+          await this.withTransition(go, program.currentProgramSceneName, preview);
+          if (this.state.programName !== preview) {
+            const current = (await this.obs.call('GetCurrentProgramScene')).currentProgramSceneName;
+            if (current !== preview) throw new Error('OBS ยังไม่ยืนยันว่า Preview ขึ้นจอแล้ว');
+            this.set({ program: this.sceneId(preview), programName: preview });
+          }
+          if (this.state.safe.active && preview !== sceneById('brb').obs) await this.leaveSafeAudio();
         });
+      }
       case 'studio':
         return this.obs.call('SetStudioModeEnabled', { studioModeEnabled: !!a.on });
       case 'transition':
@@ -555,6 +807,10 @@ export class Live {
       case 'audioMonitoring':
         if (!this.state.audio.some((channel) => channel.name === a.input && channel.monitorType)) throw new Error('แชนเนลนี้ไม่รองรับ Audio Monitoring');
         if (!MONITOR_TYPES.has(a.monitorType)) throw new Error('โหมดฟังเสียงไม่ถูกต้อง');
+        if (this.store.station.boothMonitor && (this.booth?.busy || this.booth?.current)
+          && a.monitorType !== 'OBS_MONITORING_TYPE_NONE' && !BOOTH_DECKS.some((deck) => deck.input === a.input)) {
+          throw new Error('ลำโพงหน้างานใช้เสียงคลิปบูธอยู่');
+        }
         return this.obs.call('SetInputAudioMonitorType', { inputName: a.input, monitorType: a.monitorType });
       case 'mixerChannel': {
         if (!this.state.audio.some((channel) => channel.name === a.input)) throw new Error('ไม่พบแชนเนลเสียงนี้');
@@ -728,34 +984,67 @@ export class Live {
 
   async enterSafe() {
     if (this.state.safe.active) return;
+    const returnScene = this.booth?.current?.returnScene;
+    this.booth?.cancelPending();
     const prevMutes = {};
     for (const a of this.state.audio) if (a.microphone || a.name.startsWith('IX Mic ')) prevMutes[a.name] = a.muted;
-    this.set({ safe: { active: true, prevScene: this.state.program, prevSceneName: this.state.programName, prevMutes } });
+    for (const [name, muted] of this.booth?.takeMutes() ?? []) prevMutes[name] = muted;
+    this.set({ safe: {
+      active: true, pending: true,
+      prevScene: returnScene ? this.sceneId(returnScene) : this.state.program,
+      prevSceneName: returnScene || this.state.programName, prevMutes
+    } });
     // Audio is the urgent part: mute first, all at once. Then go to BRB with the
     // show's transition (Logo Wipe covers the screen within ~0.4s).
-    await Promise.all(Object.keys(prevMutes).map((name) => this.obs.call('SetInputMute', { inputName: name, inputMuted: true }).catch(() => {})));
-    if (this.state.studio) await this.obs.call('SetStudioModeEnabled', { studioModeEnabled: false });
-    await this.switchProgram('brb');
+    const names = Object.keys(prevMutes);
+    await Promise.allSettled(names.map((name) => this.obs.call('SetInputMute', { inputName: name, inputMuted: true }, 1000)));
+    const checkMutes = Promise.all(names.map(async (name) => {
+      const verified = await this.obs.call('GetInputMute', { inputName: name }, 1000)
+        .then(({ inputMuted }) => inputMuted, () => null);
+      if (typeof verified === 'boolean') this.updateAudio(name, { muted: verified });
+      return { name, verified };
+    }));
+    let sceneFailed = false;
+    try {
+      if (this.state.studio) await this.obs.call('SetStudioModeEnabled', { studioModeEnabled: false }).catch(() => {});
+      await this.switchProgram('brb');
+      if (this.state.program !== 'brb') {
+        const { currentProgramSceneName } = await this.obs.call('GetCurrentProgramScene', {}, 1000);
+        sceneFailed = currentProgramSceneName !== sceneById('brb').obs;
+      }
+    } catch {
+      sceneFailed = true;
+    }
+    const mics = await checkMutes;
+    const unmuted = mics.filter(({ verified }) => verified === false).map(({ name }) => name);
+    const unverified = mics.filter(({ verified }) => typeof verified !== 'boolean').map(({ name }) => name);
+    this.set({ safe: { ...this.state.safe, pending: false, sceneFailed, unmuted, unverified } });
   }
 
-  /** Turn Safe off and restore mic mutes; returns where Safe was entered from. */
+  /** Restore mic mutes after OBS confirms the return scene. */
   async leaveSafeAudio() {
-    const { prevScene, prevSceneName, prevMutes } = this.state.safe;
+    const { prevMutes } = this.state.safe;
+    this.set({ safe: { ...this.state.safe, pending: true } });
+    const mics = Object.entries(prevMutes || {});
+    const results = await Promise.allSettled(mics.map(([name, muted]) => this.obs.call('SetInputMute', { inputName: name, inputMuted: muted }, 1000)));
     this.set({ safe: { active: false, prevScene: null, prevSceneName: null, prevMutes: {} } });
-    for (const [name, muted] of Object.entries(prevMutes || {})) await this.obs.call('SetInputMute', { inputName: name, inputMuted: muted }).catch(() => {});
-    return { prevScene, prevSceneName };
+    const failed = mics.filter((_, i) => results[i].status === 'rejected').map(([name]) => name);
+    if (failed.length) throw new Error(`คืนสถานะไมค์ไม่ได้ · ${failed.join(', ')}`);
   }
 
   async exitSafe() {
     if (!this.state.safe.active) return;
-    const { prevScene, prevSceneName } = await this.leaveSafeAudio();
+    const { prevScene, prevSceneName } = this.state.safe;
     const brb = sceneById('brb').obs;
-    if (prevScene && prevScene !== 'brb') return this.switchProgram(prevScene);
+    if (prevScene && prevScene !== 'brb' && this.sceneTarget(prevScene)) await this.switchProgram(prevScene);
     // Entered from a hand-made OBS scene: go back to it. From BRB (or unknown): Main.
-    if (prevSceneName && prevSceneName !== brb && !prevScene) {
-      return this.changeProgram(() => this.withTransition(() => this.obs.call('SetCurrentProgramScene', { sceneName: prevSceneName }), this.state.programName, prevSceneName));
-    }
-    return this.switchProgram('main');
+    else if (prevSceneName && prevSceneName !== brb && !prevScene) {
+      await this.changeProgram(async () => {
+        await this.withTransition(() => this.obs.call('SetCurrentProgramScene', { sceneName: prevSceneName }), this.state.programName, prevSceneName);
+        if ((await this.obs.call('GetCurrentProgramScene')).currentProgramSceneName !== prevSceneName) throw new Error('OBS ยังไม่ยืนยันการกลับฉากเดิม');
+      });
+    } else await this.switchProgram('main');
+    await this.leaveSafeAudio();
   }
 
   async reloadOverlays() {
@@ -769,7 +1058,9 @@ export class Live {
         if (inputs.get(name) === 'browser_source' && await this.installer.refreshBrowserUrl(name, this.urls.overlay(id))) reloaded.add(name);
       }
     }
-    for (const name of [...SCENES.map((s) => SRC.overlay(s.id)), SRC.transition]) {
+    if (this.state.installed && (await this.installer.inputNames()).get(BOOTH_OVERLAY) === 'browser_source'
+      && await this.installer.refreshBrowserUrl(BOOTH_OVERLAY, this.urls.overlay('booth'))) reloaded.add(BOOTH_OVERLAY);
+    for (const name of [...SCENES.map((s) => SRC.overlay(s.id)), SRC.transition, BOOTH_OVERLAY]) {
       if (reloaded.has(name)) continue;
       await this.obs.call('PressInputPropertiesButton', { inputName: name, propertyName: 'refreshnocache' }).catch(() => {});
     }
@@ -860,6 +1151,20 @@ export class Live {
 
   async deviceRemove(a) {
     if (this.state.stream.active || this.state.record.active) throw new Error('ลบอุปกรณ์ระหว่างไลฟ์หรืออัดไม่ได้ · ปิดเสียงหรือเปลี่ยนกล้องแทน');
+    if (a.everywhere === true) {
+      await this.queueDevices(async () => {
+        if (!this.state.installed || !this.obs.status.connected) {
+          throw new Error('เชื่อมต่อ OBS และเปิด collection Iconnex Live ก่อนลบออกจากทุกฉาก');
+        }
+        if (this.state.stream.active || this.state.record.active) throw new Error('หยุดไลฟ์หรืออัดก่อนลบอุปกรณ์');
+        const dev = this.deviceList(a.kind).list.find((d) => d.id === a.id);
+        if (!dev) return;
+        await this.installer.removeInputEverywhere(dev.obs);
+        if ((await this.installer.inputNames()).has(dev.obs)) {
+          throw new Error('OBS ยังมี Source นี้อยู่ ตรวจรายการ Sources แล้วลองลบอีกครั้ง');
+        }
+      });
+    }
     const { owner, k, list } = this.deviceList(a.kind);
     const dev = list.find((d) => d.id === a.id);
     if (!dev) return;
@@ -940,8 +1245,19 @@ export class Live {
     await this.refreshFx(sourceName);
   }
 
+  installContext() {
+    return {
+      overlayUrl: this.urls.overlay,
+      transitionUrl: this.urls.transition(),
+      devices: this.store.station.devices,
+      guests: this.store.show.guests,
+      layout: this.layout(),
+      musicFile: this.store.musicFile()
+    };
+  }
+
   async install() {
-    if (this.state.install.running) throw new Error('กำลังติดตั้งอยู่');
+    if (this.state.install.running || this.sceneEditing) throw new Error('รอให้ OBS ทำงานปัจจุบันเสร็จก่อนติดตั้ง Scene');
     const log = [];
     const push = (line) => {
       log.push(line);
@@ -949,18 +1265,11 @@ export class Live {
     };
     this.set({ install: { running: true, log } });
     try {
-      await this.installer.install({
-        overlayUrl: this.urls.overlay,
-        transitionUrl: this.urls.transition(),
-        devices: this.store.station.devices,
-        guests: this.store.show.guests,
-        layout: this.layout(),
-        musicFile: this.store.musicFile(),
-        log: push
-      });
+      await this.installer.install({ ...this.installContext(), log: push });
       await this.refreshAll();
     } catch (e) {
       push('ผิดพลาด: ' + e.message);
+      await this.refreshAll().catch(() => {});
       throw e;
     } finally {
       this.set({ install: { running: false, log: [...log] } });

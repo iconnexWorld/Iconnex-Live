@@ -43,15 +43,26 @@
   const logoHtml = (p, cls = '', attrs = '') =>
     p.logo ? `<div class="plogo ${cls}"${attrs}><img src="/media/partners/${esc(p.logo)}" alt="${esc(p.name)}"></div>` : `<div class="plogo text ${cls}"${attrs}>${esc(p.name)}</div>`;
   const tickerItems = () => String(S.show.info.ticker || '').split('|').map((x) => x.trim()).filter(Boolean);
+  const boothSponsor = () => S.show.partners.find((p) => p.id === S.show.booth?.sponsorId && p.on && p.logo);
+  const boothLocation = () => String(S.show.booth?.location || '').trim();
+  // LIVE, then the booth location when set (in place of the clock), else the clock.
+  const badgeHtml = (cls, loc) => `<div class="abs badge ${cls}"><div class="live"><i class="dot"></i>LIVE</div><div class="sep"></div>${loc ? `<div class="loc">${esc(loc)}</div>` : `<div class="clock" data-clock>${clockText()}</div>`}</div>`;
+  // Booth deck scenes: one overlay page for both decks (booth-a / booth-b).
+  const onScene = (id) => id === SCENE || (SCENE === 'booth' && !!id?.startsWith('booth-'));
+  const boothMode = () => S.live.booth?.mode || null;
+  const mmss = (ms) => { const t = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(t / 60)}:${pad(t % 60)}`; };
+  const boothLeft = () => { const b = S.live.booth; return b?.duration ? mmss(b.duration - (Date.now() - b.startedAt)) : ''; };
+  const pairedLogo = (p) => p ? `<span class="booth-sponsor"><img src="/media/partners/${esc(p.logo)}" alt="${esc(p.name)}"></span>` : '';
   // Talk boxes and the active camera, resolved by the server (server/devices.js).
   const talkBoxes = () => S.live.layout?.talk || [];
+  const manualLayout = () => S.live.manualScenes?.includes(SCENE);
   const talkCount = () => talkBoxes().length || 1;
   // Count 2 fills the width; 1, 3 and 4 leave a right column for the QR and Partner card.
-  const talkColumn = () => talkCount() !== 2;
+  const talkColumn = () => !manualLayout() && talkCount() !== 2;
   const camDown = (id) => !!id && (S.live.down || []).includes(id);
-  const presFull = () => SCENE === 'presentation' && S.live.layout?.pres === 'full';
+  const presFull = () => !manualLayout() && SCENE === 'presentation' && S.live.layout?.pres === 'full';
   const downHtml = (big) => `<div class="cam-down ${big ? 'big' : ''}"><img src="${MARK_W}" alt=""></div>`;
-  const platedSpeakers = () => (S.live.layout?.names === false ? [] : talkBoxes().map((b) => b.speakerId).filter(Boolean));
+  const platedSpeakers = () => (manualLayout() || S.live.layout?.names === false ? [] : talkBoxes().map((b) => b.speakerId).filter(Boolean));
   const activeSpeaker = () => {
     const lt = S.live.lowerThird;
     if (!lt.speakerId || lt.until < Date.now()) return null;
@@ -137,9 +148,9 @@
   // Each: [selector(state) -> any JSON-able, render(data) -> html]
   const R = {};
 
-  R.logo = [() => S.show.overlays.logo, (on) => on ? `<div class="abs logo-pill upd a-drop ${IN(0, 'drop')}"><img class="mark" src="${MARK_W}" alt=""><img class="word" src="${WORD_W}" alt="${esc(S.show.brand.name)}"></div>` : ''];
+  R.logo = [() => ({ on: S.show.overlays.logo, sponsor: boothSponsor() }), ({ on, sponsor }) => on || sponsor ? `<div class="abs logo-pill upd a-drop ${IN(0, 'drop')}"><img class="mark" src="${MARK_W}" alt=""><img class="word" src="${WORD_W}" alt="${esc(S.show.brand.name)}">${pairedLogo(sponsor)}</div>` : ''];
 
-  R.badge = [() => S.show.overlays.badge, (on) => on ? `<div class="abs badge upd a-drop ${IN(80, 'drop')}"><div class="live"><i class="dot"></i>LIVE</div><div class="sep"></div><div class="clock" data-clock>${clockText()}</div></div>` : ''];
+  R.badge = [() => ({ on: S.show.overlays.badge, loc: boothLocation() }), ({ on, loc }) => on ? badgeHtml(`upd a-drop ${IN(80, 'drop')}`, loc) : ''];
 
   // Presentation's right column is full (camera, name, QR), so Partner always shows as the bar there.
   const pMode = () => (SCENE === 'presentation' ? 'bar' : S.show.partnerMode);
@@ -232,9 +243,9 @@
     // Talk: compact, in the gap under the frames (left of the card), or beside one big frame.
     let pos = `right:48px;bottom:calc(var(--dock) + ${card ? 268 : 40}px)`;
     let cls = '';
-    if (SCENE === 'presentation') pos = 'left:1440px;top:780px;width:440px';
+    if (!manualLayout() && SCENE === 'presentation') pos = 'left:1440px;top:780px;width:440px';
     if (presFull()) { pos = `right:${1920 - PRES_CIRCLE.x + 32}px;bottom:calc(var(--dock) + 32px)`; cls = 'compact'; }
-    if (SCENE === 'talk') {
+    if (!manualLayout() && SCENE === 'talk') {
       cls = 'compact';
       if (talkColumn()) { pos = 'right:40px;top:420px;width:280px'; cls += ' stack'; }
       else pos = `right:${card ? 448 : 48}px;bottom:calc(var(--dock) + ${card ? 24 : 14}px)`;
@@ -265,12 +276,25 @@
   // Main: the camera's picture is gone → brand colour and logo instead of a black screen.
   R.mainDown = [() => camDown(S.live.layout?.camera?.id), (down) => down ? `<div class="abs main-down upd a-fade in">${downHtml(true)}</div>` : ''];
 
-  R.header = [() => ({ topic: S.show.info.topic }), (d) => `<div class="abs header">
-      <div class="logo-pill ${IN(0, 'drop')}"><img class="mark" src="${MARK_W}" alt=""><img class="word" src="${WORD_W}" alt=""></div>
+  R.header = [() => ({ topic: S.show.info.topic, sponsor: boothSponsor() }), (d) => `<div class="abs header ${d.sponsor ? 'paired' : ''}">
+      <div class="logo-pill ${IN(0, 'drop')}"><img class="mark" src="${MARK_W}" alt=""><img class="word" src="${WORD_W}" alt="">${pairedLogo(d.sponsor)}</div>
       <div class="topic upd a-rise ${IN(120)}">${d.topic ? `<span>${esc(d.topic)}</span>` : ''}</div>
     </div>`];
   // Own region (not inside the header) so turning it on/off animates in and out.
-  R.talkBadge = [() => S.show.overlays.badge, (on) => on ? `<div class="abs badge flat talk-badge upd a-drop ${IN(200, 'drop')}"><div class="live"><i class="dot"></i>LIVE</div><div class="sep"></div><div class="clock" data-clock>${clockText()}</div></div>` : ''];
+  R.talkBadge = [() => ({ on: S.show.overlays.badge, loc: boothLocation() }), ({ on, loc }) => on ? badgeHtml(`flat talk-badge upd a-drop ${IN(200, 'drop')}`, loc) : ''];
+
+  // Insert clip: same co-brand and LIVE spots as the interview, so nothing jumps at the cut.
+  // Loop (big screen at the booth): only a small corner mark.
+  R.boothBrand = [() => ({ mode: boothMode(), sponsor: boothSponsor() }), ({ mode, sponsor }) => {
+    if (mode === 'insert') return `<div class="abs logo-pill upd a-drop ${IN(0, 'drop')}"><img class="mark" src="${MARK_W}" alt=""><img class="word" src="${WORD_W}" alt="${esc(S.show.brand.name)}">${pairedLogo(sponsor)}</div>`;
+    if (mode === 'loop') return `<div class="abs logo-pill booth-mark upd a-fade ${IN(0)}"><img class="mark" src="${MARK_W}" alt=""><img class="word" src="${WORD_W}" alt="${esc(S.show.brand.name)}">${pairedLogo(sponsor)}</div>`;
+    return '';
+  }];
+  R.boothBadge = [() => boothMode() === 'insert' && { on: S.show.overlays.badge, loc: boothLocation() }, (d) => d?.on ? badgeHtml(`upd a-drop ${IN(80, 'drop')}`, d.loc) : ''];
+  R.boothCaption = [() => boothMode() === 'insert' && { name: S.live.booth.name.replace(/\.(mp4|webm)$/i, ''), startedAt: S.live.booth.startedAt, duration: S.live.booth.duration }, (d) => d ? `<div class="abs booth-caption upd a-rise ${IN(160)}">
+      <div class="row"><b>คลิปแนะนำ</b><span class="name">${esc(d.name)}</span>${d.duration ? `<span class="left" data-booth-left>${boothLeft()}</span>` : ''}</div>
+      ${d.duration ? `<div class="bar"><i style="animation-duration:${d.duration}ms;animation-delay:${d.startedAt - Date.now()}ms"></i></div>` : ''}
+    </div>` : ''];
 
   R.presStage = [() => ({ down: camDown(S.live.layout?.camera?.id), full: presFull() }), ({ down, full }) => {
     // Full: the screen is the whole picture; only a ring around the round camera.
@@ -440,10 +464,15 @@
     brb: ['brbBg', 'brbBody', 'brbShowcase'],
     ending: ['endingBody', 'endingPartners'],
     waiting: ['startingBg', 'waitingBody', 'waitingVideo', 'waitingDeck'],
+    booth: ['boothBrand', 'boothBadge', 'boothCaption'],
     transition: []
   };
 
-  const regions = (LAYOUT[SCENE] || LAYOUT.main).map((name) => {
+  const layout = LAYOUT[SCENE] || LAYOUT.main;
+  const freelyPlaced = ['main', 'talk', 'presentation'].includes(SCENE)
+    ? LAYOUT.main.filter((name) => name !== 'mainDown')
+    : layout;
+  const regions = [...new Set([...layout, ...freelyPlaced])].map((name) => {
     const el = document.createElement('div');
     el.dataset.region = name;
     stage.appendChild(el);
@@ -478,13 +507,15 @@
     renderedSpeaker = activeSpeaker()?.id;
     setDock();
     document.documentElement.style.setProperty('--blue', S.show.brand.blue || '#0047AF');
+    const visibleRegions = manualLayout() ? freelyPlaced : layout;
     for (const r of regions) {
       const [select, draw] = R[r.name];
-      const data = select();
-      const key = JSON.stringify(data);
+      const visible = visibleRegions.includes(r.name);
+      const data = visible ? select() : null;
+      const key = JSON.stringify([visible, data]);
       if (key === r.last) continue;
       r.last = key;
-      const html = draw(data);
+      const html = visible ? draw(data) : '';
       clearTimeout(r.leaveTimer);
       if (!html && r.el.childElementCount && !r.el.classList.contains('leaving')) {
         // animate out, then empty (unless something new arrived meanwhile)
@@ -572,7 +603,7 @@
   }
 
   function followProgram(first) {
-    const onAir = S.live.program === SCENE || qs.has('onair'); // ?onair = preview outside OBS
+    const onAir = onScene(S.live.program) || qs.has('onair'); // ?onair = preview outside OBS
     const previewing = S.live.studio && S.live.preview === SCENE;
     if (onAir) {
       if (!wasOnAir) {
@@ -660,6 +691,10 @@
       for (const el of document.querySelectorAll('[data-clock]')) {
         if (el.textContent !== clock) el.textContent = clock;
       }
+      for (const el of document.querySelectorAll('[data-booth-left]')) {
+        const left = boothLeft();
+        if (el.textContent !== left) el.textContent = left;
+      }
       if (cdState() !== renderedCountdown || activeSpeaker()?.id !== renderedSpeaker) render();
       if ((SCENE === 'starting' || SCENE === 'brb') && renderedCountdown === 'run') tickCountdown();
     }, 250);
@@ -692,6 +727,8 @@
         S = data;
         if (SCENE === 'transition') {
           document.documentElement.style.setProperty('--blue', S.show.brand.blue || '#0047AF');
+          const sponsor = boothSponsor();
+          wipe.setSponsor(sponsor ? `/media/partners/${encodeURIComponent(sponsor.logo)}` : '');
           return;
         }
         if (fresh) {
