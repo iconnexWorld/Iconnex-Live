@@ -98,11 +98,19 @@
 - ยังไม่ทดสอบ: ถอดสายกล้องจริงกลางไลฟ์, ความละเอียด 1080/720 กับกล้องจริง
 - git: local repo, remote `origin` = github.com/iconnexWorld/Iconnex-Live (ยังไม่ push จนกว่าผู้ใช้สั่ง)
 
+## รอบ Show Package (2026-11-26 บ่าย)
+
+- `server/show-package.js`: `GET /api/show-package` ส่ง zip แบบ stored (ไม่บีบ, มี Content-Length) = `iconnex.json` + `show.json` + `partners/*` + `waiting-clips/*` ที่ show ใช้อยู่; `PUT` รับ zip → ตรวจ CRC/ขนาด → แตกเฉพาะไฟล์ที่ show อ้างถึง (ชื่อไฟล์ต้องผ่าน regex) → `store.replaceShow(show, 'import')` (สำรอง `show-before-import-*.json`) → `live.showReplaced()` (ใช้ร่วมกับปุ่มเทมเพลต)
+- อ่าน zip ที่ Windows บีบใหม่ (deflate, มีโฟลเดอร์ครอบ) ได้ · ไม่มี zip64 = สูงสุด 4 GB · ไม่รวมเพลงรอ (`data/music` ต้องติดตั้ง Scene ใหม่อยู่แล้ว) และ `station.json`
+- ไฟล์ที่ชื่อซ้ำกับที่มีในเครื่องจะไม่เขียนทับ (ชื่อมี id อยู่แล้ว) · คลิป/โลโก้ที่ไม่มีทั้งในไฟล์และในเครื่องถูกตัดออกจาก show
+- Panel: แท็บข้อมูลไลฟ์ → กลุ่ม “ย้ายข้อมูลไลฟ์ (Show Package)” · คู่มือมีหัวข้อ `#move` · เทสต์ `tests/show-package.test.js`
+- ทดสอบแล้ว: unit test, round-trip ผ่าน HTTP บนเซิร์ฟเวอร์ scratch, แตก/บีบใหม่ด้วย .NET ZipFile · ยังไม่ทดสอบ: ไฟล์คลิปใหญ่หลาย GB, อัปโหลดจาก iPad จริง
+
 ## งานที่เหลือ (เรียงตามความสำคัญ)
 
 1. ทดสอบกับอุปกรณ์จริง: Safe mode, mute, มิเตอร์เสียง, Studio Mode/TAKE, อัดวิดีโอ (และสตรีมจริงเมื่อผู้ใช้พร้อม)
 2. ทดสอบบนเครื่องอื่นจริง + สแกน QR จากมือถือ (Firewall)
-3. Export/Import Show Package (`.iconnex.zip`) — ตอนนี้ใช้ก๊อปโฟลเดอร์ `data/`
+3. ✅ Export/Import Show Package (ดูหัวข้อรอบ 2026-11-26 ด้านบน) — ยังไม่ได้ลองนำเข้าบนเครื่องอื่นจริง
 4. Presentation แบบจอเต็ม + กล้องวงกลม (ตอนนี้มีแค่แบบแบ่งจอ)
 5. เพลงรอค่อยๆ เบาลงตอนออกจาก Starting Soon / BRB
 6. หน้าแก้ Brand Kit เต็มรูปแบบ (สี, โลโก้ช่อง) — ตอนนี้แก้ได้แค่โซเชียลและ tagline

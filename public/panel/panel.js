@@ -32,7 +32,7 @@
   const ui = {
     tab: startTab, tool: 'lt', ptab: startView === 'mixer' ? 'audio' : startTab === 'live' ? 'scene' : 'more',
     editingSpeaker: null, openCompanies: new Set(), pairing: null, pairNet: 0, devices: null, preflight: null,
-    holding: null, waitingClipProgress: '', shuttingDown: false, sceneOptions: false, qrDraft: null, qrSaving: false
+    holding: null, waitingClipProgress: '', packageProgress: '', shuttingDown: false, sceneOptions: false, qrDraft: null, qrSaving: false
   };
 
   // ---------- api ----------
@@ -591,6 +591,11 @@
         <div class="group"><h3>เทมเพลตรายการตัวอย่าง</h3>
         <div class="row template-actions"><button class="btn" data-act="loadDemoShow" ${canLoadTemplate ? '' : 'disabled'}>ใช้เทมเพลต</button>
         <a class="btn ghost" href="/templates/show.json" download="iconnex-show-template.json">ดาวน์โหลดข้อมูล JSON</a></div></div>
+        <div class="group"><h3>ย้ายข้อมูลไลฟ์ (Show Package)</h3>
+        <div class="row template-actions"><a class="btn" href="/api/show-package?t=${encodeURIComponent(TOKEN)}" download>ส่งออกเป็นไฟล์</a>
+        <button class="btn ghost" data-act="pickShowPackage" ${canLoadTemplate && !ui.packageProgress && !offline ? '' : 'disabled'}>${ui.packageProgress || 'นำเข้าไฟล์'}</button>
+        <input id="showPackageFile" type="file" accept=".zip,application/zip" hidden></div>
+        <span class="small muted">ไฟล์ .iconnex.zip รวมข้อมูลไลฟ์ ผู้พูด Partner โลโก้ และคลิปหน้ารอ · ไม่รวมรหัส OBS กล้องและไมค์ของเครื่องนี้</span></div>
         <div class="group"><h3>หัวข้อ</h3>
         ${f('topic', 'หัวข้อไลฟ์วันนี้', ['Starting Soon', 'Waiting', 'Talk', 'Presentation'], 'เช่น กลยุทธ์บุกตลาดต่างประเทศ 2027')}
         ${f('subtopic', 'หัวข้อย่อย / สไลด์ที่กำลังพูด', ['Waiting', 'Presentation'], 'เปลี่ยนได้ระหว่างไลฟ์')}</div>
@@ -845,6 +850,7 @@
         break;
       }
       case 'pickWaitingClip': $('waitingClipFile').click(); break;
+      case 'pickShowPackage': $('showPackageFile').click(); break;
       case 'deleteWaitingClip':
         try { await api(`/api/waiting-clip/${encodeURIComponent(v)}`, { method: 'DELETE' }); }
         catch (error) { toast(error.message, true); }
@@ -1076,6 +1082,22 @@
     if (el.dataset.talkSp) { await act('talk', { box: { index: Number(el.dataset.talkSp), speakerId: el.value || null } }); return; }
     if (el.dataset.fxGain) { await act('mixerFx', { input: el.dataset.fxGain, gain: el.valueAsNumber }); return; }
     if (el.dataset.fxSync) { await act('mixerFx', { input: el.dataset.fxSync, sync: el.valueAsNumber || 0 }); return; }
+    if (el.id === 'showPackageFile') {
+      const file = el.files[0];
+      el.value = '';
+      if (!file || !confirm(`นำเข้า ${file.name} แทนข้อมูลไลฟ์และ Partner ตอนนี้หรือไม่? ระบบจะสำรองข้อมูลเดิมไว้ในโฟลเดอร์ data`)) return;
+      ui.packageProgress = 'กำลังนำเข้า…';
+      render();
+      try {
+        const r = await api('/api/show-package', { method: 'PUT', body: file });
+        ui.editingSpeaker = null;
+        ui.openCompanies.clear();
+        toast(`นำเข้าแล้ว · Partner ${r.partners} ราย · คลิปหน้ารอ ${r.clips} คลิป`);
+      } catch (err) { toast(err.message, true); }
+      ui.packageProgress = '';
+      render();
+      return;
+    }
     if (el.id === 'waitingClipFile') {
       const files = [...el.files];
       el.value = '';

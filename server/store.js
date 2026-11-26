@@ -18,6 +18,7 @@ export const DATA_DIR = path.resolve(process.env.IX_DATA || path.join(ROOT, 'dat
 export const PARTNER_DIR = path.join(DATA_DIR, 'partners');
 export const MUSIC_DIR = path.join(DATA_DIR, 'music');
 export const BRAND_DIR = path.join(DATA_DIR, 'brand');
+export const WAITING_DIR = path.join(DATA_DIR, 'waiting-clips');
 export const TEMPLATE_DIR = path.join(ROOT, 'public', 'templates');
 
 const newToken = () => randomBytes(18).toString('base64url');
@@ -148,11 +149,17 @@ export class Store {
     const demo = readJson(path.join(TEMPLATE_DIR, 'show.json'));
     // Guests are this setup's remote callers, not show content: keep them unless the template brings its own.
     if (!Array.isArray(demo.guests)) demo.guests = this.show.guests;
-    migrateShow(demo, this.station);
-    const backup = path.join(DATA_DIR, 'show-before-template-' + newId() + '.json');
+    this.replaceShow(demo, 'template');
+  }
+
+  /** Swap in a whole show (template or Show Package), keeping a copy of the current one. */
+  replaceShow(next, label) {
+    if (!next || typeof next !== 'object' || Array.isArray(next)) throw new Error('ข้อมูลไลฟ์ต้องเป็น JSON object');
+    migrateShow(next, this.station);
+    const backup = path.join(DATA_DIR, `show-before-${label}-${newId()}.json`);
     const previous = this.show;
     writeAtomic(backup, previous);
-    this.show = withDefaults(demo, DEFAULT_SHOW());
+    this.show = withDefaults(next, DEFAULT_SHOW());
     try { this.saveShow(); }
     catch (error) { this.show = previous; throw error; }
   }

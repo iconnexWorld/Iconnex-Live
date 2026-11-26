@@ -78,7 +78,7 @@
   </header>
 
   <nav class="jump" aria-label="ไปที่หัวข้อ">
-    <a href="#start">เริ่มใช้</a><a href="#panel">หน้าควบคุม</a><a href="#devices">อุปกรณ์</a><a href="#talk">กล้อง · สนทนา</a><a href="#mixer">Mixer</a><a href="#scenes">7 Scene</a><a href="#before">ก่อนไลฟ์</a><a href="#during">ระหว่างไลฟ์</a><a href="#help">ติดปัญหา</a>
+    <a href="#start">เริ่มใช้</a><a href="#panel">หน้าควบคุม</a><a href="#devices">อุปกรณ์</a><a href="#talk">กล้อง · สนทนา</a><a href="#mixer">Mixer</a><a href="#scenes">7 Scene</a><a href="#before">ก่อนไลฟ์</a><a href="#move">ย้ายไลฟ์</a><a href="#during">ระหว่างไลฟ์</a><a href="#help">ติดปัญหา</a>
   </nav>
 
   <!-- 1 -->
@@ -228,6 +228,18 @@
     </div>
   </section>
 
+  <!-- 4.5 -->
+  <section id="move">
+    <h2>ย้ายข้อมูลไลฟ์ไปเครื่องอื่น</h2>
+    <p class="sub">เตรียมไลฟ์บนคอมเครื่องหนึ่ง แล้วไปใช้กับ OBS อีกเครื่อง</p>
+    <div class="grid g3">
+      <div class="card step"><h3><span class="num">1</span>ส่งออก</h3><p>แท็บ <span class="ui">ข้อมูลไลฟ์</span> → หัวข้อ Show Package → กด <span class="ui blue">ส่งออกเป็นไฟล์</span> ได้ไฟล์ <code>.iconnex.zip</code></p></div>
+      <div class="card step"><h3><span class="num">2</span>ส่งไฟล์</h3><p>ส่งไฟล์ไปเครื่องปลายทางทาง LINE, อีเมล หรือแฟลชไดรฟ์ · <b>ไม่ต้องแตกไฟล์</b></p></div>
+      <div class="card step"><h3><span class="num">3</span>นำเข้า</h3><p>เครื่องปลายทาง แท็บ <span class="ui">ข้อมูลไลฟ์</span> → กด <span class="ui">นำเข้าไฟล์</span> → เลือกไฟล์ → ยืนยัน ขึ้นจอทันที</p></div>
+    </div>
+    <div class="note">ในไฟล์มี: หัวข้อ ข้อความ ผู้พูด Partner โลโก้ ลิงก์แขก และคลิปหน้ารอ · <b>ไม่มี</b>รหัส OBS กล้องและไมค์ (แต่ละเครื่องตั้งเอง) · นำเข้าได้เฉพาะตอนไม่ได้ไลฟ์หรืออัด · ข้อมูลเดิมถูกสำรองไว้ใน <code>data/show-before-import-*.json</code></div>
+  </section>
+
   <!-- 5 -->
   <section id="during">
     <h2>ระหว่างไลฟ์ จำแค่นี้</h2>
@@ -254,9 +266,10 @@
       <tr><td>เสียงหอน</td><td>ปิด <span class="ui">ฟังในหูฟัง</span> ทุกช่องใน Mixer หรือใช้หูฟังแทนลำโพง</td></tr>
       <tr><td>กราฟิกค้าง / ไม่อัปเดต</td><td>แท็บตั้งค่า → <span class="ui">รีเฟรชกราฟิกใน OBS</span></td></tr>
       <tr><td>Scene ใน OBS เพี้ยน</td><td>แท็บตั้งค่า → <span class="ui blue">ติดตั้งใหม่ / ซ่อม Scene</span></td></tr>
+      <tr><td>นำเข้า Show Package ไม่ได้</td><td>หยุดไลฟ์/อัดก่อน · ใช้ไฟล์ <code>.iconnex.zip</code> ที่ได้จากปุ่มส่งออก · ถ้าขึ้นว่าไฟล์เสียหาย ให้ส่งออกใหม่แล้วส่งไฟล์อีกครั้ง</td></tr>
       <tr><td>มีคนอื่นคุมได้</td><td>แท็บตั้งค่า → <span class="ui">รีเซ็ต token</span> แล้วส่ง QR ใหม่เฉพาะทีม</td></tr>
     </table>
-    <div class="note">ย้ายเครื่อง: ก๊อปทั้งโฟลเดอร์ IconnexLive ไปเครื่องใหม่ แล้วทำขั้นที่ 2 ใหม่ · อย่าส่งไฟล์ <code>data/station.json</code> ให้คนอื่น (มีรหัส OBS)</div>
+    <div class="note">ย้ายเครื่องทั้งชุด: ก๊อปทั้งโฟลเดอร์ IconnexLive ไปเครื่องใหม่ แล้วทำขั้นที่ 2 ใหม่ · ย้ายแค่ข้อมูลไลฟ์: ใช้ <a href="#move">Show Package</a> · อย่าส่งไฟล์ <code>data/station.json</code> ให้คนอื่น (มีรหัส OBS)</div>
   </section>
 </div>
 </body>

@@ -488,6 +488,19 @@ export class Live {
     this.hub.changed();
   }
 
+  /** Template or Show Package import: only while nothing is on air or being built. */
+  assertCanReplaceShow(what) {
+    if (this.state.stream.active || this.state.record.active || this.state.install.running) {
+      throw Object.assign(new Error(`${what}ได้เมื่อไม่ได้ไลฟ์ อัดวิดีโอ หรือติดตั้ง Scene`), { statusCode: 409 });
+    }
+  }
+
+  async showReplaced() {
+    clearTimeout(this.ltTimer);
+    this.set({ lowerThird: { speakerId: null, until: 0 }, countdown: { endsAt: null } });
+    await this.applyDevices();
+  }
+
   // ---------- actions from the Control Panel ----------
 
   async action(a) {
@@ -497,14 +510,9 @@ export class Live {
     const show = this.store.show;
     switch (a.type) {
       case 'loadDemoShow': {
-        if (this.state.stream.active || this.state.record.active || this.state.install.running) {
-          throw new Error('โหลดเทมเพลตได้เมื่อไม่ได้ไลฟ์ อัดวิดีโอ หรือติดตั้ง Scene');
-        }
+        this.assertCanReplaceShow('โหลดเทมเพลต');
         this.store.loadDemoShow();
-        clearTimeout(this.ltTimer);
-        this.set({ lowerThird: { speakerId: null, until: 0 }, countdown: { endsAt: null } });
-        await this.applyDevices();
-        return;
+        return this.showReplaced();
       }
       case 'scene': {
         const target = sceneById(a.id);

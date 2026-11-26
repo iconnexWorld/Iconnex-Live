@@ -14,6 +14,7 @@ import { Live } from './live.js';
 import { lanAddresses, isLocalHost } from './net.js';
 import { acceptWebSocket } from './ws.js';
 import { removeWaitingClip, serveWaitingClip, uploadWaitingClip } from './waiting-clip.js';
+import { exportPackage, importPackage } from './show-package.js';
 
 const PUBLIC = path.join(ROOT, 'public');
 // Portable build ships fonts in public/fonts; dev reads them from node_modules.
@@ -239,6 +240,18 @@ async function handle(req, res) {
       finally { activeUploads--; }
       hub.changed();
       return sendJson(res, 200, { ok: true });
+    }
+    if (p === '/api/show-package' && req.method === 'GET') return await exportPackage(res, store);
+    if (p === '/api/show-package' && req.method === 'PUT') {
+      try { live.assertCanReplaceShow('นำเข้า Show Package'); }
+      catch (error) { req.resume(); throw error; }
+      activeUploads++;
+      let result;
+      try { result = await importPackage(req, store); }
+      finally { activeUploads--; }
+      await live.showReplaced();
+      hub.changed();
+      return sendJson(res, 200, { ok: true, ...result });
     }
     const waitingClip = p.match(/^\/api\/waiting-clip\/([\w.-]+)$/);
     if (waitingClip && req.method === 'DELETE') {

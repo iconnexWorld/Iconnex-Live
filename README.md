@@ -39,6 +39,8 @@
 
 ย้ายไปเครื่องอื่น: ก๊อปทั้งโฟลเดอร์ (ยกเว้น `node_modules`) แล้วตั้งค่า OBS ของเครื่องนั้นใหม่
 
+ย้ายแค่ข้อมูลไลฟ์: **ข้อมูลไลฟ์ → Show Package → ส่งออกเป็นไฟล์** ได้ `.iconnex.zip` (show.json + โลโก้ Partner + คลิปหน้ารอ ไม่รวม `station.json` และเพลงรอ) แล้วกด **นำเข้าไฟล์** ที่เครื่องปลายทาง นำเข้าได้เมื่อไม่ได้ไลฟ์/อัด ข้อมูลเดิมสำรองไว้ใน `data/show-before-import-*.json`
+
 ## หน้ารอเริ่มรายการ (Waiting)
 
 - เลือก **รอเริ่มรายการ** ในแท็บ **ควบคุมสด** หรือกด `7` เพื่อแสดงสไลด์วนทุก 6 วินาที ระบบใช้หัวข้อ ผู้ร่วมรายการ Partner และช่องทางติดตามจากข้อมูลเดิม
@@ -69,6 +71,7 @@
 - `server/obs.js` client obs-websocket v5 (ไม่ใช้ไลบรารีเพิ่ม)
 - `server/live.js` สถานะสดและคำสั่งทั้งหมดจาก Control Panel
 - `server/installer.js` สร้าง Scene collection “Iconnex Live” ใน OBS
+- `server/show-package.js` Export/Import Show Package (`.iconnex.zip`, เขียน/อ่าน zip เองไม่ใช้ไลบรารี)
 - `server/scenes.js` ชื่อ Scene/Source และตำแหน่งกรอบภาพ (ต้องตรงกับ `public/overlay/overlay.js`)
 - `public/overlay/` หน้า Overlay ที่ OBS ดึงเป็น Browser Source (`?scene=main|talk|…|transition`)
 - `public/panel/` Control Panel (iPad / มือถือ / คอม)
@@ -77,6 +80,5 @@
 
 - ใบรับรอง code signing (ตอนนี้ Windows/Mac จะเตือนตอนเปิดครั้งแรก)
 - ไอคอนของไฟล์ `.exe` (ตอนนี้เป็นไอคอน Node.js)
-- ปุ่ม Export/Import Show Package (ตอนนี้ใช้ก๊อปโฟลเดอร์ `data/` แทน)
 - Presentation แบบจอเต็ม + กล้องวงกลม (มีแค่แบบแบ่งจอ)
 - หน้าแก้ Brand Kit เต็มรูปแบบ (สี/โลโก้ แก้ใน `data/show.json` และ `data/brand/`)

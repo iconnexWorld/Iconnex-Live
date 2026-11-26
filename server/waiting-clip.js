@@ -3,10 +3,9 @@ import { mkdir, open, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { randomUUID } from 'node:crypto';
-import { DATA_DIR } from './store.js';
+import { WAITING_DIR as DIR } from './store.js';
 
-const DIR = path.join(DATA_DIR, 'waiting-clips');
-const FILE = /^[\da-f-]{36}\.(mp4|webm)$/;
+export const FILE = /^[\da-f-]{36}\.(mp4|webm)$/;
 const TYPES = { mp4: 'video/mp4', webm: 'video/webm' };
 
 function discard(file) {
