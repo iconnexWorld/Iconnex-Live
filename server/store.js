@@ -5,6 +5,7 @@ import path from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { isSea } from 'node:sea';
+import { TALK_MAX, defaultDevices, migrateShow, migrateStation } from './devices.js';
 
 // Inside the portable .exe, files (public/, data/) sit next to the executable.
 export const IS_EXE = (() => { try { return isSea(); } catch { return false; } })();
@@ -36,8 +37,7 @@ const DEFAULT_SHOW = () => ({
     waitingSlides: '',
     ticker: '',
     promoUrl: '',
-    promoCaption: '',
-    guestUrls: ['', '']
+    promoCaption: ''
   },
   speakers: [
     { id: newId(), name: 'พิธีกร', role: 'Iconnex World' }
@@ -48,7 +48,10 @@ const DEFAULT_SHOW = () => ({
   partnerSpeed: 30,
   lowerThirdSeconds: 8,
   overlays: { logo: true, badge: true, partner: true, ticker: false, qr: false },
-  talkSlots: 2,
+  guests: [],
+  talk: { count: 1, names: true, boxes: Array.from({ length: TALK_MAX }, () => ({ src: null, speakerId: null })) },
+  activeCamera: null,
+  activeScreen: null,
   transition: 'wipe',
   audioFade: true,
   countdownMinutes: 5
@@ -59,7 +62,7 @@ const DEFAULT_STATION = () => ({
   obs: { host: '127.0.0.1', port: 4455, password: '' },
   token: newToken(),
   overlayKey: newToken(),
-  devices: { camera: '', screen: '', mics: ['default'] },
+  devices: defaultDevices(),
   mixerChannels: [],
   preferredNet: ''
 });
@@ -98,6 +101,11 @@ function writeAtomic(file, data) {
   }
 }
 
+function backup(file, name) {
+  const target = path.join(path.dirname(file), name);
+  if (!fs.existsSync(target)) fs.copyFileSync(file, target);
+}
+
 export function removePartnerLogo(show, file) {
   if (!file || path.basename(file) !== file || show.partners.some((partner) => partner.logo === file)) return;
   fs.rm(path.join(PARTNER_DIR, file), { force: true }, () => {});
@@ -110,7 +118,15 @@ export class Store {
     this.stationFile = path.join(DATA_DIR, 'station.json');
     // First run starts empty; the demo template only loads via the explicit loadDemoShow action.
     const defaults = DEFAULT_SHOW();
-    this.show = withDefaults(readJson(this.showFile, null), defaults);
+    // Device lists (v2): migrate the raw files before defaults fill in, keeping a copy of the old ones.
+    const rawStation = readJson(this.stationFile, null);
+    const stationMigrated = !!rawStation && migrateStation(rawStation);
+    if (stationMigrated) backup(this.stationFile, 'station-before-v2.json');
+    this.station = withDefaults(rawStation, DEFAULT_STATION());
+    const rawShow = readJson(this.showFile, null);
+    const showMigrated = !!rawShow && migrateShow(rawShow, this.station);
+    if (showMigrated) backup(this.showFile, 'show-before-v2.json');
+    this.show = withDefaults(rawShow, defaults);
     const minutes = Number(this.show.countdownMinutes);
     this.show.countdownMinutes = Number.isFinite(minutes) && minutes > 0 ? Math.min(120, Math.max(1, Math.round(minutes))) : defaults.countdownMinutes;
     const legacyClip = this.show.waitingClip;
@@ -118,16 +134,21 @@ export class Store {
       this.show.waitingClips.unshift(legacyClip);
     }
     delete this.show.waitingClip;
-    this.station = withDefaults(readJson(this.stationFile, null), DEFAULT_STATION());
     for (const key of ['token', 'overlayKey']) {
       if (typeof this.station[key] !== 'string' || !this.station[key].trim()) this.station[key] = newToken();
     }
     const port = Number(this.station.httpPort);
     this.station.httpPort = Number.isInteger(port) && port >= 1 && port <= 65535 ? port : 7777;
+    // Saved at once so the new device ids stay the same on the next start.
+    if (stationMigrated) this.saveStation();
+    if (showMigrated) this.saveShow();
   }
 
   loadDemoShow() {
     const demo = readJson(path.join(TEMPLATE_DIR, 'show.json'));
+    // Guests are this setup's remote callers, not show content: keep them unless the template brings its own.
+    if (!Array.isArray(demo.guests)) demo.guests = this.show.guests;
+    migrateShow(demo, this.station);
     const backup = path.join(DATA_DIR, 'show-before-template-' + newId() + '.json');
     const previous = this.show;
     writeAtomic(backup, previous);

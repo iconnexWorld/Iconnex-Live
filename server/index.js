@@ -231,7 +231,7 @@ async function handle(req, res) {
       const action = await readJson(req);
       if (typeof action?.type !== 'string') return sendJson(res, 400, { error: 'คำสั่งไม่ถูกต้อง' });
       const result = await live.action(action);
-      return sendJson(res, 200, action.type === 'speakerAdd' ? { ok: true, id: result.id } : { ok: true });
+      return sendJson(res, 200, result?.id ? { ok: true, id: result.id } : { ok: true });
     }
     if (p === '/api/waiting-clip' && req.method === 'PUT') {
       activeUploads++;
@@ -275,21 +275,24 @@ async function handle(req, res) {
     }
     if (p === '/api/install' && req.method === 'POST') {
       if (!obs.status.connected) return sendJson(res, 409, { error: 'เชื่อมต่อ OBS ก่อนติดตั้ง Scene' });
-      if (live.state.install.running || live.programChange || live.safeChange) return sendJson(res, 409, { error: 'รอให้ OBS ทำงานปัจจุบันเสร็จก่อนติดตั้ง Scene' });
+      if (live.state.install.running || live.programChange || live.safeChange || live.deviceChange) return sendJson(res, 409, { error: 'รอให้ OBS ทำงานปัจจุบันเสร็จก่อนติดตั้ง Scene' });
       if (live.state.stream.active || live.state.record.active) return sendJson(res, 409, { error: 'หยุดไลฟ์หรือบันทึกก่อนติดตั้ง Scene' });
       live.install().catch((e) => console.warn('[install]', e.message));
       return sendJson(res, 202, { ok: true });
     }
     if (p === '/api/devices' && req.method === 'GET') return sendJson(res, 200, await live.installer.listDevices());
-    if (p === '/api/devices' && req.method === 'POST') {
-      const b = await readJson(req);
-      const d = store.station.devices;
-      if (typeof b.camera === 'string') d.camera = b.camera;
-      if (typeof b.screen === 'string') d.screen = b.screen;
-      if (Array.isArray(b.mics)) d.mics = b.mics.slice(0, 3).map((mic) => typeof mic === 'string' ? mic : '');
-      store.saveStation();
-      hub.changed();
-      return sendJson(res, 200, { ok: true });
+    // Small preview of one IX camera or screen for the Devices page.
+    if (p === '/api/source.jpg' && req.method === 'GET') {
+      const name = url.searchParams.get('name') || '';
+      const { cameras, screens } = store.station.devices;
+      if (!obs.status.connected || ![...cameras, ...screens].some((d) => d.obs === name)) return res.writeHead(204, { 'Cache-Control': 'no-store' }).end();
+      try {
+        const { imageData } = await obs.call('GetSourceScreenshot', { sourceName: name, imageFormat: 'jpg', imageWidth: 320, imageCompressionQuality: 60 });
+        res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store' });
+        return res.end(Buffer.from(imageData.split(',')[1], 'base64'));
+      } catch {
+        return res.writeHead(204, { 'Cache-Control': 'no-store' }).end();
+      }
     }
     if (p === '/api/preflight' && req.method === 'GET') return sendJson(res, 200, { checks: await live.preflight() });
     if (p === '/api/program.jpg' && req.method === 'GET') {

@@ -17,31 +17,33 @@ export const sceneById = (id) => SCENES.find((s) => s.id === id);
 export const sceneByObsName = (name) => SCENES.find((s) => s.obs === name);
 
 export const SRC = {
-  camera: 'IX Camera',
-  screen: 'IX Screen',
-  guest2: 'IX Guest 2',
-  guest3: 'IX Guest 3',
   music: 'IX Music',
   transition: 'IX Transition',
-  overlay: (id) => `IX Overlay · ${sceneById(id).en}`,
-  mic: (i) => `IX Mic ${i + 1}`
+  overlay: (id) => `IX Overlay · ${sceneById(id).en}`
 };
 
 export const CANVAS = { w: 1920, h: 1080 };
 
-// Talk: frames live in a 1760×800 box at (80,136), centred, 16:9 each.
-// Each frame has an 8px white border; video sits inside the border.
-const TALK_BOX = { x: 80, y: 136, w: 1760, h: 800 };
-const TALK = { 1: { w: 1240, gap: 0 }, 2: { w: 860, gap: 40 }, 3: { w: 565, gap: 24 } };
+// Talk: frames live in a 1760×800 box at (80,136). Each frame has an 8px white border;
+// video sits inside the border. 1 and 2 frames sit centred in a row; 3 (one big + two
+// stacked) and 4 (2×2) sit left so the right column stays free for the QR and Partner card.
 export const FRAME_BORDER = 8;
-
 export function talkFrames(n) {
-  const { w, gap } = TALK[n] || TALK[2];
+  if (n === 3) {
+    const big = { x: 80, y: 255, w: 1000, h: 562 };
+    return [big, { x: 1102, y: 255, w: 480, h: 270 }, { x: 1102, y: 547, w: 480, h: 270 }];
+  }
+  if (n === 4) {
+    const w = 690, h = 388, gap = 24;
+    return [0, 1, 2, 3].map((i) => ({ x: 80 + (i % 2) * (w + gap), y: 136 + Math.floor(i / 2) * (h + gap), w, h }));
+  }
+  const { w, gap } = n === 1 ? { w: 1240, gap: 0 } : { w: 860, gap: 40 };
+  const count = n === 1 ? 1 : 2;
   const h = (w * 9) / 16;
-  const total = w * n + gap * (n - 1);
-  const x0 = TALK_BOX.x + (TALK_BOX.w - total) / 2;
-  const y = TALK_BOX.y + (TALK_BOX.h - h) / 2;
-  return Array.from({ length: n }, (_, i) => ({ x: x0 + i * (w + gap), y, w, h }));
+  const total = w * count + gap * (count - 1);
+  const x0 = 80 + (1760 - total) / 2;
+  const y = 136 + (800 - h) / 2;
+  return Array.from({ length: count }, (_, i) => ({ x: x0 + i * (w + gap), y, w, h }));
 }
 
 // Presentation (split): screen frame + 4:5 camera frame on the right.

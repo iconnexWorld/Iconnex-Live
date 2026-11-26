@@ -2,7 +2,9 @@
 // requests, and mirrors OBS events back into state for every client.
 import fs from 'node:fs';
 import { COLLECTION, SCENES, SRC, sceneById, sceneByObsName } from './scenes.js';
-import { Installer } from './installer.js';
+import { Installer, FX, COMP_PRESETS } from './installer.js';
+import { DEVICE_KINDS, CAMERA_RES, TALK_MAX, MANAGED_INPUT, newDevice, resolveLayout } from './devices.js';
+import { pngHasPicture } from './png.js';
 import { SCENE_AUDIO_FADE_MS, SceneAudioFade } from './scene-audio.js';
 import { newId, removePartnerLogo } from './store.js';
 
@@ -19,6 +21,7 @@ const WAITING_SCENE = sceneById('waiting').obs;
 const SILENT_OVERLAYS = new Set(SCENES.filter(({ id }) => id !== 'waiting').map(({ id }) => SRC.overlay(id)));
 const MIXER_COLORS = new Set(['blue', 'teal', 'amber', 'violet', 'rose', 'slate']);
 const MONITOR_TYPES = new Set(['OBS_MONITORING_TYPE_NONE', 'OBS_MONITORING_TYPE_MONITOR_ONLY', 'OBS_MONITORING_TYPE_MONITOR_AND_OUTPUT']);
+const MIC_COLORS = ['teal', 'violet', 'rose', 'amber', 'blue', 'slate'];
 const meterDb = (mul) => mul > 0 ? Math.max(-60, Math.floor(20 * Math.log10(mul))) : -60;
 
 export class Live {
@@ -47,6 +50,7 @@ export class Live {
       lowerThird: { speakerId: null, until: 0 },
       countdown: { endsAt: null },
       waitingPlayback: null,
+      down: [], // camera ids with no picture
       install: { running: false, log: [] }
     };
     this.levels = {};
@@ -57,6 +61,8 @@ export class Live {
     this.events = { scene: 0, stream: 0, record: 0 };
     this.programChange = null;
     this.wipeUntil = 0;
+    this.pollTick = 0;
+    this.deviceChange = null;
 
     obs.on('status', (s) => this.set({ obs: s }));
     obs.on('connected', async () => {
@@ -107,16 +113,17 @@ export class Live {
       const { program, preview, studio, lowerThird, countdown, waitingPlayback, audio } = this.state;
       const partners = show.partners.map(({ id, name, tier, on, logo }) => ({ id, name, tier, on, logo }));
       const waitingClipAudio = audio.some((channel) => channel.name === WAITING_AUDIO && !channel.muted);
-      return { show: { ...show, partners }, live: { program, preview, studio, lowerThird, countdown, waitingClipAudio, waitingPlayback } };
+      return { show: { ...show, partners }, live: { program, preview, studio, lowerThird, countdown, waitingClipAudio, waitingPlayback, down: this.state.down, layout: this.layout() } };
     }
     const mixer = new Map(station.mixerChannels.map((channel) => [channel.input, channel]));
     const audio = this.state.audio.map((channel) => {
       const custom = mixer.get(channel.name);
-      return { ...channel, alias: custom?.alias || '', color: custom?.color || '' };
+      return { ...channel, alias: custom?.alias || '', color: custom?.color || '', hidden: !!custom?.hidden };
     });
     return {
       show,
-      live: { ...this.state, audio },
+      live: { ...this.state, audio, layout: this.layout() },
+      limits: Object.fromEntries(Object.entries(DEVICE_KINDS).map(([k, v]) => [k, v.max])),
       scenes: SCENES.map(({ id, th, en }) => ({ id, th, en })),
       station: {
         obs: { host: station.obs.host, port: station.obs.port, hasPassword: !!station.obs.password },
@@ -173,20 +180,24 @@ export class Live {
       this.obs.call('GetInputList'), this.obs.call('GetSpecialInputs').catch(() => ({}))
     ]);
     const kinds = new Map(inputs.map(({ inputName, inputKind }) => [inputName, inputKind]));
+    const { cameras, mics } = this.store.station.devices;
+    const guests = this.store.show.guests || [];
     const labels = new Map([
-      ...[0, 1, 2].map((i) => [SRC.mic(i), `ไมค์ ${i + 1}`]),
+      ...mics.map((m) => [m.obs, m.name]),
       [special.desktop1, 'เสียงคอม 1'], [special.desktop2, 'เสียงคอม 2'],
       [special.mic1, 'ไมค์ OBS 1'], [special.mic2, 'ไมค์ OBS 2'],
       [special.mic3, 'ไมค์ OBS 3'], [special.mic4, 'ไมค์ OBS 4'],
-      [SRC.music, 'เพลงรอ'], [WAITING_AUDIO, 'เสียงคลิป Waiting'], [SRC.camera, 'เสียงกล้อง'], [SRC.guest2, 'แขก 2'], [SRC.guest3, 'แขก 3']
+      [SRC.music, 'เพลงรอ'], [WAITING_AUDIO, 'เสียงคลิป Waiting'],
+      ...cameras.map((c) => [c.obs, `เสียง${c.name}`]), ...guests.map((g) => [g.obs, g.name])
     ].filter(([name]) => name));
     const globals = new Set(Object.values(special).filter(Boolean));
-    const microphones = new Set([SRC.mic(0), SRC.mic(1), SRC.mic(2), special.mic1, special.mic2, special.mic3, special.mic4]);
+    const ixMics = new Set(mics.map((m) => m.obs));
+    const microphones = new Set([...ixMics, special.mic1, special.mic2, special.mic3, special.mic4]);
     const colors = new Map([
-      [SRC.mic(0), 'teal'], [SRC.mic(1), 'violet'], [SRC.mic(2), 'rose'],
+      ...mics.map((m, i) => [m.obs, MIC_COLORS[i % MIC_COLORS.length]]),
       [special.desktop1, 'amber'], [special.desktop2, 'amber'],
       [special.mic1, 'teal'], [special.mic2, 'teal'], [special.mic3, 'teal'], [special.mic4, 'teal'],
-      [WAITING_AUDIO, 'blue'], [SRC.music, 'violet'], [SRC.guest2, 'rose'], [SRC.guest3, 'violet']
+      [WAITING_AUDIO, 'blue'], [SRC.music, 'violet'], ...guests.map((g, i) => [g.obs, i % 2 ? 'violet' : 'rose'])
     ]);
     const names = new Set([...labels.keys(), ...kinds.keys()]);
     const channels = await Promise.all([...names].map(async (name) => {
@@ -200,7 +211,8 @@ export class Live {
         const [{ inputMuted: muted }, { monitorType }] = await Promise.all([
           call('GetInputMute', name), call('GetInputAudioMonitorType', name).catch(() => ({}))
         ]);
-        return { name, label: labels.get(name) || name, defaultColor: colors.get(name) || 'slate', volumeDb: Number.isFinite(db) ? db : null, muted, monitorType, microphone: microphones.has(name) || /^(wasapi|coreaudio|pulse)_input_capture$/.test(kinds.get(name) || '') };
+        const fx = ixMics.has(name) ? await this.readFx(name) : null;
+        return { name, label: labels.get(name) || name, defaultColor: colors.get(name) || 'slate', volumeDb: Number.isFinite(db) ? db : null, muted, monitorType, fx, managed: MANAGED_INPUT.test(name), microphone: microphones.has(name) || /^(wasapi|coreaudio|pulse)_input_capture$/.test(kinds.get(name) || '') };
       } catch {
         return null;
       }
@@ -209,6 +221,28 @@ export class Live {
       this.globalAudio = globals;
       this.set({ audio: channels.filter(Boolean) });
     }
+  }
+
+  /** Mic processing as the panel shows it: gain dB, noise on/off, compressor preset, sync ms. */
+  async readFx(name) {
+    const [{ filters }, sync] = await Promise.all([
+      this.obs.call('GetSourceFilterList', { sourceName: name }),
+      this.obs.call('GetInputAudioSyncOffset', { inputName: name }).catch(() => ({ inputAudioSyncOffset: 0 }))
+    ]);
+    const f = (n) => filters.find((x) => x.filterName === n);
+    const gain = f(FX.gain), noise = f(FX.noise), comp = f(FX.comp);
+    return {
+      gain: gain ? Number(gain.filterSettings?.db) || 0 : null,
+      noise: noise ? !!noise.filterEnabled : null,
+      comp: !comp ? null : !comp.filterEnabled ? 'off' : (Number(comp.filterSettings?.ratio) || 0) >= 8 ? 'strong' : 'speech',
+      sync: sync.inputAudioSyncOffset || 0
+    };
+  }
+
+  async refreshFx(name) {
+    if (!this.state.audio.some((a) => a.name === name && a.fx)) return;
+    const fx = await this.readFx(name).catch(() => null);
+    if (fx) this.updateAudio(name, { fx });
   }
 
   updateAudio(name, patch) {
@@ -265,8 +299,15 @@ export class Live {
       case 'InputNameChanged':
         this.refreshAll().catch(() => {});
         break;
+      case 'SourceFilterEnableStateChanged':
+      case 'SourceFilterSettingsChanged':
+        this.refreshFx(d.sourceName).catch(() => {});
+        break;
+      case 'InputAudioSyncOffsetChanged':
+        this.refreshFx(d.inputName).catch(() => {});
+        break;
       case 'InputSettingsChanged':
-        if (d.inputName === SRC.guest2 || d.inputName === SRC.guest3 || Object.hasOwn(d.inputSettings || {}, 'reroute_audio')) {
+        if (/^IX Guest( |$)/.test(d.inputName) || Object.hasOwn(d.inputSettings || {}, 'reroute_audio')) {
           this.refreshAudio().catch(() => {});
         }
         break;
@@ -292,6 +333,21 @@ export class Live {
       }
       this.set(patch);
     } catch {}
+    if (++this.pollTick % 2 === 0) await this.probeCameras().catch(() => {});
+  }
+
+  /** A used camera whose picture is fully transparent (or that OBS cannot capture) counts as down. */
+  async probeCameras() {
+    if (!this.state.installed) return this.state.down.length && this.set({ down: [] });
+    const layout = this.layout();
+    const used = new Map([layout.camera, ...layout.talk.filter((b) => b.kind === 'camera')].filter(Boolean).map((c) => [c.id, c.obs]));
+    const down = [];
+    for (const [id, obs] of used) {
+      const ok = await this.obs.call('GetSourceScreenshot', { sourceName: obs, imageFormat: 'png', imageWidth: 16, imageHeight: 9 })
+        .then(({ imageData }) => pngHasPicture(Buffer.from(imageData.split(',')[1] || '', 'base64')), () => false);
+      if (!ok) down.push(id);
+    }
+    if (down.join() !== this.state.down.join()) this.set({ down });
   }
 
   // ---------- helpers ----------
@@ -436,10 +492,7 @@ export class Live {
         this.store.loadDemoShow();
         clearTimeout(this.ltTimer);
         this.set({ lowerThird: { speakerId: null, until: 0 }, countdown: { endsAt: null } });
-        if (this.state.installed) {
-          await this.applyGuestUrls();
-          await this.installer.applyTalkLayout(this.store.show.talkSlots);
-        }
+        await this.applyDevices();
         return;
       }
       case 'scene': {
@@ -486,14 +539,15 @@ export class Live {
         return this.obs.call('SetInputAudioMonitorType', { inputName: a.input, monitorType: a.monitorType });
       case 'mixerChannel': {
         if (!this.state.audio.some((channel) => channel.name === a.input)) throw new Error('ไม่พบแชนเนลเสียงนี้');
-        if (typeof a.alias !== 'string' || a.alias.length > 60 || (a.color !== '' && !MIXER_COLORS.has(a.color))) {
+        if (typeof a.alias !== 'string' || a.alias.length > 60 || (a.color !== '' && !MIXER_COLORS.has(a.color)) || (a.hidden != null && typeof a.hidden !== 'boolean')) {
           throw new Error('ชื่อหรือสีของแชนเนลไม่ถูกต้อง');
         }
         const alias = a.alias.trim();
         const { station } = this.store;
         const previous = station.mixerChannels;
+        const hidden = a.hidden ?? !!previous.find((channel) => channel.input === a.input)?.hidden;
         station.mixerChannels = previous.filter((channel) => channel.input !== a.input);
-        if (alias || a.color) station.mixerChannels.push({ input: a.input, alias, color: a.color });
+        if (alias || a.color || hidden) station.mixerChannels.push({ input: a.input, alias, color: a.color, ...(hidden ? { hidden } : {}) });
         try {
           this.store.saveStation();
         } catch (error) {
@@ -538,15 +592,6 @@ export class Live {
         const allowed = ['topic', 'subtopic', 'brbMessage', 'ticker', 'promoUrl', 'promoCaption'];
         for (const k of allowed) if (typeof a.patch?.[k] === 'string') show.info[k] = a.patch[k].slice(0, 400);
         if (typeof a.patch?.waitingSlides === 'string') show.info.waitingSlides = a.patch.waitingSlides.slice(0, 2400);
-        if (Array.isArray(a.patch?.guestUrls)) {
-          show.info.guestUrls = [0, 1].map((i) => String(a.patch.guestUrls[i] || '').slice(0, 1000));
-          await this.applyGuestUrls();
-        }
-        const guest = a.patch?.guestUrl;
-        if (guest && [0, 1].includes(guest.index) && typeof guest.value === 'string') {
-          show.info.guestUrls[guest.index] = guest.value.trim().slice(0, 1000);
-          await this.applyGuestUrls(guest.index);
-        }
         return this.showSaved();
       }
       case 'promoQr': {
@@ -618,13 +663,27 @@ export class Live {
       case 'partnerMode':
         if (a.mode === 'bar' || a.mode === 'card') show.partnerMode = a.mode;
         return this.showSaved();
-      case 'talkSlots': {
-        const n = Math.min(3, Math.max(1, Math.round(Number(a.n) || 2)));
-        show.talkSlots = n;
+      case 'deviceAdd': return this.deviceAdd(a);
+      case 'deviceUpdate': return this.deviceUpdate(a);
+      case 'deviceRemove': return this.deviceRemove(a);
+      case 'camera': {
+        const cam = this.store.station.devices.cameras.find((c) => c.id === a.id);
+        if (!cam) throw new Error('ไม่พบกล้องนี้');
+        show.activeCamera = cam.id;
         this.showSaved();
-        if (this.state.installed) await this.installer.applyTalkLayout(n);
+        if (this.state.installed) await this.queueDevices(() => this.installer.showCamera(this.store.station.devices.cameras, cam.obs));
         return;
       }
+      case 'screen': {
+        const scr = this.store.station.devices.screens.find((c) => c.id === a.id);
+        if (!scr) throw new Error('ไม่พบจอนี้');
+        show.activeScreen = scr.id;
+        this.showSaved();
+        if (this.state.installed) await this.queueDevices(() => this.installer.showScreen(this.store.station.devices.screens, scr.obs));
+        return;
+      }
+      case 'talk': return this.talkChange(a);
+      case 'mixerFx': return this.mixerFx(a);
       case 'reloadOverlays':
         return this.reloadOverlays();
       case 'lowerThirdSeconds':
@@ -685,13 +744,168 @@ export class Live {
     if (reloaded.has(WAITING_AUDIO)) await this.refreshAudio();
   }
 
-  async applyGuestUrls(index) {
-    if (!this.obs.status.connected) return;
-    await Promise.all([SRC.guest2, SRC.guest3].map((inputName, i) => {
-      if (index != null && i !== index) return null;
-      const url = this.store.show.info.guestUrls[i] || 'about:blank';
-      return this.obs.call('SetInputSettings', { inputName, inputSettings: { url }, overlay: true }).catch(() => {});
-    }));
+  // ---------- devices ----------
+
+  layout() {
+    return resolveLayout(this.store.show, this.store.station);
+  }
+
+  /** One OBS device change at a time; scene switches and installs never interleave with it. */
+  queueDevices(work) {
+    const run = (this.deviceChange || Promise.resolve()).catch(() => {}).then(work);
+    this.deviceChange = run;
+    return run.finally(() => { if (this.deviceChange === run) this.deviceChange = null; });
+  }
+
+  /** Make OBS match the saved device lists (no-op until the scenes are installed). */
+  async applyDevices() {
+    if (!this.state.installed || !this.obs.status.connected) return;
+    const { station, show } = this.store;
+    await this.queueDevices(() => this.installer.syncDevices({ devices: station.devices, guests: show.guests, layout: this.layout() }));
+    await this.refreshAudio();
+  }
+
+  deviceList(kind) {
+    const k = DEVICE_KINDS[kind];
+    if (!k) throw new Error('ไม่รู้จักประเภทอุปกรณ์');
+    const owner = k.home === 'show' ? this.store.show : this.store.station.devices;
+    return { k, owner, list: owner[k.list] };
+  }
+
+  saveDevices(kind) {
+    if (DEVICE_KINDS[kind].home === 'show') this.store.saveShow();
+    else this.store.saveStation();
+    this.hub.changed();
+  }
+
+  /** Validated editable fields of one device. */
+  deviceFields(kind, a) {
+    const out = {};
+    if (a.name != null) {
+      const name = String(a.name).trim().slice(0, 40);
+      if (!name) throw new Error('ตั้งชื่ออุปกรณ์ก่อน');
+      out.name = name;
+    }
+    if (kind !== 'guest' && typeof a.device === 'string') out.device = a.device.slice(0, 400);
+    if (kind === 'camera' && a.res != null) {
+      if (!CAMERA_RES.includes(a.res)) throw new Error('ความละเอียดกล้องไม่ถูกต้อง');
+      out.res = a.res;
+    }
+    if (kind === 'guest' && typeof a.url === 'string') {
+      const url = a.url.trim().slice(0, 1000);
+      if (url && (!/^https?:\/\//i.test(url) || !URL.canParse(url))) throw new Error('ลิงก์แขกต้องขึ้นต้นด้วย https:// หรือ http://');
+      out.url = url;
+    }
+    return out;
+  }
+
+  async deviceAdd(a) {
+    const { k, list } = this.deviceList(a.kind);
+    if (list.length >= k.max) throw new Error(`เพิ่ม${k.label}ได้สูงสุด ${k.max} ${k.label === 'แขก' ? 'คน' : 'ตัว'}`);
+    const fields = this.deviceFields(a.kind, a);
+    if (a.kind === 'mic' && !fields.device) fields.device = 'default';
+    const dev = newDevice(a.kind, list, fields);
+    list.push(dev);
+    try { this.saveDevices(a.kind); }
+    catch (error) { list.pop(); throw error; }
+    await this.applyDevices();
+    return { id: dev.id };
+  }
+
+  async deviceUpdate(a) {
+    const { list } = this.deviceList(a.kind);
+    const dev = list.find((d) => d.id === a.id);
+    if (!dev) throw new Error('ไม่พบอุปกรณ์นี้');
+    const fields = this.deviceFields(a.kind, a);
+    const before = { ...dev };
+    Object.assign(dev, fields);
+    try { this.saveDevices(a.kind); }
+    catch (error) { Object.assign(dev, before); throw error; }
+    // A new name only changes labels; anything else has to reach OBS.
+    if (Object.keys(fields).some((key) => key !== 'name')) await this.applyDevices();
+    else await this.refreshAudio().catch(() => {});
+  }
+
+  async deviceRemove(a) {
+    if (this.state.stream.active || this.state.record.active) throw new Error('ลบอุปกรณ์ระหว่างไลฟ์หรืออัดไม่ได้ · ปิดเสียงหรือเปลี่ยนกล้องแทน');
+    const { owner, k, list } = this.deviceList(a.kind);
+    const dev = list.find((d) => d.id === a.id);
+    if (!dev) return;
+    owner[k.list] = list.filter((d) => d !== dev);
+    try { this.saveDevices(a.kind); }
+    catch (error) { owner[k.list] = list; throw error; }
+    const { station } = this.store;
+    if (station.mixerChannels.some((c) => c.input === dev.obs)) {
+      station.mixerChannels = station.mixerChannels.filter((c) => c.input !== dev.obs);
+      this.store.saveStation();
+    }
+    await this.applyDevices();
+  }
+
+  /** Talk boxes: count 1–4, what each box shows (swapping when taken), its speaker, name plates on/off. */
+  async talkChange(a) {
+    const talk = this.store.show.talk;
+    const before = JSON.stringify(talk);
+    if (a.count != null) {
+      const n = Math.round(Number(a.count));
+      if (!(n >= 1 && n <= TALK_MAX)) throw new Error(`จำนวนกรอบต้องเป็น 1–${TALK_MAX}`);
+      talk.count = n;
+    }
+    if (typeof a.names === 'boolean') talk.names = a.names;
+    if (a.box) {
+      const i = Number(a.box.index);
+      if (!(i >= 0 && i < TALK_MAX)) throw new Error('ไม่พบกรอบนี้');
+      const box = talk.boxes[i];
+      if (a.box.src !== undefined) {
+        const valid = a.box.src === null || this.layoutSources().includes(a.box.src);
+        if (!valid) throw new Error('ไม่พบกล้องหรือแขกนี้');
+        // Each source has one picture in Talk: taking one that another box shows swaps them.
+        const shown = this.layout().talk.map((b) => b.kind && `${b.kind}:${b.id}`);
+        const j = shown.indexOf(a.box.src);
+        if (a.box.src && j >= 0 && j !== i) talk.boxes[j].src = shown[i] || null;
+        box.src = a.box.src;
+      }
+      if (a.box.speakerId !== undefined) {
+        if (a.box.speakerId !== null && !this.store.show.speakers.some((sp) => sp.id === a.box.speakerId)) throw new Error('ไม่พบผู้พูด');
+        box.speakerId = a.box.speakerId;
+      }
+    }
+    if (JSON.stringify(talk) === before) return;
+    this.showSaved();
+    if (this.state.installed) {
+      const { station, show } = this.store;
+      await this.queueDevices(() => this.installer.applyTalkLayout(this.layout(), station.devices.cameras, show.guests));
+    }
+  }
+
+  layoutSources() {
+    return [...this.store.station.devices.cameras.map((c) => `camera:${c.id}`), ...(this.store.show.guests || []).map((g) => `guest:${g.id}`)];
+  }
+
+  /** Mic processing for IX mics: gain, noise suppression, compressor preset, sync offset. */
+  async mixerFx(a) {
+    const channel = this.state.audio.find((c) => c.name === a.input);
+    if (!channel?.fx) throw new Error('ปรับเสียงได้เฉพาะไมค์ที่เพิ่มในหน้าอุปกรณ์');
+    const sourceName = a.input;
+    if (a.gain != null) {
+      const db = Number(a.gain);
+      if (!Number.isFinite(db) || db < -30 || db > 30) throw new Error('Gain ต้องอยู่ระหว่าง −30 ถึง +30 dB');
+      await this.obs.call('SetSourceFilterSettings', { sourceName, filterName: FX.gain, filterSettings: { db }, overlay: true });
+    }
+    if (typeof a.noise === 'boolean') {
+      await this.obs.call('SetSourceFilterEnabled', { sourceName, filterName: FX.noise, filterEnabled: a.noise });
+    }
+    if (a.comp != null) {
+      if (!['off', 'speech', 'strong'].includes(a.comp)) throw new Error('โหมด Compressor ไม่ถูกต้อง');
+      if (a.comp !== 'off') await this.obs.call('SetSourceFilterSettings', { sourceName, filterName: FX.comp, filterSettings: COMP_PRESETS[a.comp], overlay: true });
+      await this.obs.call('SetSourceFilterEnabled', { sourceName, filterName: FX.comp, filterEnabled: a.comp !== 'off' });
+    }
+    if (a.sync != null) {
+      const ms = Math.round(Number(a.sync));
+      if (!Number.isFinite(ms) || ms < 0 || ms > 2000) throw new Error('ชดเชยเสียงได้ 0–2000 ms');
+      await this.obs.call('SetInputAudioSyncOffset', { inputName: sourceName, inputAudioSyncOffset: ms });
+    }
+    await this.refreshFx(sourceName);
   }
 
   async install() {
@@ -707,8 +921,8 @@ export class Live {
         overlayUrl: this.urls.overlay,
         transitionUrl: this.urls.transition(),
         devices: this.store.station.devices,
-        guestUrls: this.store.show.info.guestUrls,
-        talkSlots: this.store.show.talkSlots,
+        guests: this.store.show.guests,
+        layout: this.layout(),
         musicFile: this.store.musicFile(),
         log: push
       });
@@ -728,15 +942,14 @@ export class Live {
     ok('เชื่อมต่อ OBS', c, c ? 'ผ่าน' : 'ยังไม่ได้เชื่อมต่อ');
     if (!c) return checks;
     ok('ติดตั้ง Scene แล้ว', this.state.installed, this.state.installed ? 'ผ่าน' : 'ยังไม่ได้ติดตั้ง');
-    try {
-      const { inputSettings } = await this.obs.call('GetInputSettings', { inputName: SRC.camera });
-      const active = (await this.obs.call('GetSourceActive', { sourceName: SRC.camera })).videoActive;
-      const hasDevice = Object.values(inputSettings).some((v) => typeof v === 'string' && v.length > 0) || !!this.store.station.devices.camera;
-      ok('กล้องพร้อม', hasDevice, hasDevice ? (active ? 'ผ่าน' : 'ตั้งค่าแล้ว') : 'ยังไม่ได้เลือกกล้อง', true);
-    } catch {
-      ok('กล้องพร้อม', false, 'ไม่พบ source กล้อง', true);
+    const { cameras, mics: micList } = this.store.station.devices;
+    if (!cameras.length) ok('กล้องพร้อม', false, 'ยังไม่มีกล้อง · เพิ่มในหน้าอุปกรณ์', true);
+    for (const cam of cameras) {
+      const down = this.state.down.includes(cam.id);
+      ok(`${cam.name} พร้อม`, !!cam.device && !down, !cam.device ? 'ยังไม่ได้เลือกกล้อง' : down ? 'ไม่มีภาพ' : 'ผ่าน', true);
     }
-    const mics = this.state.audio.filter((a) => a.name.startsWith('IX Mic '));
+    const micNames = new Set(micList.map((m) => m.obs));
+    const mics = this.state.audio.filter((a) => micNames.has(a.name));
     const silent = mics.filter((m) => m.muted || Math.max(-60, ...(this.levels[m.name] || [])) <= -59).map((m) => m.label);
     ok('ไมค์มีสัญญาณ', mics.length > 0 && silent.length === 0, mics.length === 0 ? 'ยังไม่มีไมค์' : silent.length ? `${silent.join(', ')} ไม่มีเสียง` : 'ผ่าน', true);
     try {

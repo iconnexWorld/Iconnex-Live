@@ -56,12 +56,14 @@ test('HTTP limits, pairing reset, independent settings and disk persistence surv
   assert.equal((await api('/api/obs', 'POST', { host: 'localhost', port: 65536 })).status, 400);
   assert.equal((await api('/api/install', 'POST')).status, 409);
   assert.equal((await api('/api/action', 'POST', { type: 'countdown', minutes: 'n/a', run: true })).status, 400);
-  assert.equal((await api('/api/devices', 'POST', { mics: ['', '', 'third'] })).status, 200);
+  assert.equal((await api('/api/action', 'POST', { type: 'deviceAdd', kind: 'mic', name: 'Third', device: 'third' })).status, 200);
+  const [ga, gb] = await Promise.all([1, 2].map(() => api('/api/action', 'POST', { type: 'deviceAdd', kind: 'guest' }).then((r) => r.json())));
   const [{ id }] = await Promise.all([
     api('/api/action', 'POST', { type: 'speakerAdd', name: 'New speaker' }).then((r) => r.json()),
-    api('/api/action', 'POST', { type: 'info', patch: { guestUrl: { index: 0, value: 'https://example.com/a' } } }),
-    api('/api/action', 'POST', { type: 'info', patch: { guestUrl: { index: 1, value: 'https://example.com/b' } } })
+    api('/api/action', 'POST', { type: 'deviceUpdate', kind: 'guest', id: ga.id, url: 'https://example.com/a' }),
+    api('/api/action', 'POST', { type: 'deviceUpdate', kind: 'guest', id: gb.id, url: 'https://example.com/b' })
   ]);
+  assert.equal((await api('/api/action', 'POST', { type: 'deviceUpdate', kind: 'guest', id: ga.id, url: 'javascript:x' })).status, 400);
   assert.ok(id);
 
   const promo = { type: 'promoQr', url: 'https://example.com/promo', caption: 'Scan this' };
@@ -89,8 +91,8 @@ test('HTTP limits, pairing reset, independent settings and disk persistence surv
   child = start(data);
   await ready(base);
   const state = await (await api('/api/state')).json();
-  assert.deepEqual(state.station.devices.mics, ['', '', 'third']);
-  assert.deepEqual(state.show.info.guestUrls, ['https://example.com/a', 'https://example.com/b']);
+  assert.deepEqual(state.station.devices.mics.map((m) => m.device), ['default', 'third']);
+  assert.deepEqual(state.show.guests.map((g) => g.url), ['https://example.com/a', 'https://example.com/b']);
   assert.equal(state.show.speakers.find((speaker) => speaker.id === id).name, 'New speaker');
   assert.equal(state.show.info.promoUrl, promo.url);
   assert.equal(state.show.info.promoCaption, promo.caption);

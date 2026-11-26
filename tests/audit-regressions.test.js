@@ -52,8 +52,8 @@ test('repair leaves a custom Program scene in place and supports a disabled micr
   installer.kind = async (type) => { assert.notEqual(type, 'audioIn'); return type; };
   installer.inputNames = async () => new Map();
   installer.ensureInput = async (_, __, ___, names) => Object.fromEntries(names.map((name) => [name, 1]));
-  for (const method of ['place', 'fillCrop', 'applyTalkLayout', 'ensureOverlay', 'ensureTransition']) installer[method] = async () => {};
-  await installer.install({ devices: { mics: [] }, guestUrls: [], talkSlots: 1, overlayUrl: () => 'http://localhost/overlay/' });
+  for (const method of ['place', 'fillCrop', 'applyLayout', 'ensureOverlay', 'ensureTransition']) installer[method] = async () => {};
+  await installer.install({ devices: { cameras: [], screens: [], mics: [] }, guests: [], layout: { camera: null, screen: null, talk: [] }, overlayUrl: () => 'http://localhost/overlay/' });
   assert.ok(!calls.includes('RemoveScene'));
   assert.ok(!calls.includes('SetCurrentProgramScene'));
 });
@@ -69,12 +69,13 @@ test('invalid countdown input keeps the saved duration and the live countdown in
 });
 
 test('changing the two guest links independently preserves both simultaneous updates', async () => {
+  const guests = [{ id: 'a', obs: 'IX Guest 2', url: '' }, { id: 'b', obs: 'IX Guest 3', url: '' }];
   const live = Object.assign(Object.create(Live.prototype), {
-    store: { show: { info: { guestUrls: ['', ''] } } }, state: {}, async applyGuestUrls() {}, showSaved() {}
+    store: { show: { guests }, saveShow() {} }, state: {}, hub: { changed() {} }, async applyDevices() {}
   });
   await Promise.all([
-    live.action({ type: 'info', patch: { guestUrl: { index: 0, value: 'https://example.com/guest-a' } } }),
-    live.action({ type: 'info', patch: { guestUrl: { index: 1, value: 'https://example.com/guest-b' } } })
+    live.action({ type: 'deviceUpdate', kind: 'guest', id: 'a', url: 'https://example.com/guest-a' }),
+    live.action({ type: 'deviceUpdate', kind: 'guest', id: 'b', url: 'https://example.com/guest-b' })
   ]);
-  assert.deepEqual(live.store.show.info.guestUrls, ['https://example.com/guest-a', 'https://example.com/guest-b']);
+  assert.deepEqual(guests.map((g) => g.url), ['https://example.com/guest-a', 'https://example.com/guest-b']);
 });

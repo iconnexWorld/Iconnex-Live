@@ -2,6 +2,15 @@
 // Safe to run again: existing inputs are updated, missing ones created.
 // Never touches other scene collections (ADR 0002).
 import { COLLECTION, SCENES, SRC, CANVAS, talkFrames, PRESENTATION, inner } from './scenes.js';
+import { MANAGED_INPUT } from './devices.js';
+
+const SCENE = Object.fromEntries(SCENES.map((s) => [s.id, s.obs]));
+const RES = { 1080: '1920x1080', 720: '1280x720' };
+export const FX = { gain: 'IX Gain', noise: 'IX Noise Suppression', comp: 'IX Compressor', limiter: 'IX Limiter' };
+export const COMP_PRESETS = {
+  speech: { ratio: 4, threshold: -18, attack_time: 6, release_time: 60, output_gain: 0 },
+  strong: { ratio: 10, threshold: -24, attack_time: 3, release_time: 50, output_gain: 3 }
+};
 
 const KIND_CHOICES = {
   video: ['dshow_input', 'av_capture_input_v2', 'av_capture_input', 'v4l2_input'],
@@ -161,7 +170,7 @@ export class Installer {
   }
 
   /**
-   * Full install. `ctx` = { overlayUrl(sceneId), transitionUrl, devices, guestUrls, talkSlots, musicFile, log }
+   * Full install. `ctx` = { overlayUrl(sceneId), transitionUrl, devices, guests, layout, musicFile, log }
    */
   async install(ctx) {
     const log = ctx.log || (() => {});
@@ -195,40 +204,8 @@ export class Installer {
     const existing = await this.inputNames();
     const browser = await this.kind('browser');
 
-    log('ใส่กล้อง');
-    const videoKind = await this.kind('video');
-    const camSettings = ctx.devices.camera ? { [DEVICE_PROP[videoKind]]: ctx.devices.camera } : {};
-    const cam = await this.ensureInput(SRC.camera, videoKind, camSettings, [name.main, name.talk, name.presentation], existing);
-    await this.place(name.main, cam[name.main], { x: 0, y: 0, w: CANVAS.w, h: CANVAS.h });
-
-    log('ใส่จอแชร์');
-    const screenKind = await this.kind('screen');
-    const scrSettings = ctx.devices.screen ? { [DEVICE_PROP[screenKind]]: ctx.devices.screen } : {};
-    const scr = await this.ensureInput(SRC.screen, screenKind, scrSettings, [name.presentation], existing);
-    await this.place(name.presentation, scr[name.presentation], inner(PRESENTATION.screen));
-    await this.fillCrop(name.presentation, cam[name.presentation], inner(PRESENTATION.camera));
-
-    log('ใส่ช่องแขกทางไกล');
-    const g2 = await this.ensureInput(SRC.guest2, browser, browserSettings(ctx.guestUrls[0] || 'about:blank'), [name.talk], existing);
-    const g3 = await this.ensureInput(SRC.guest3, browser, browserSettings(ctx.guestUrls[1] || 'about:blank'), [name.talk], existing);
-    await this.applyTalkLayout(ctx.talkSlots, { cam: cam[name.talk], g2: g2[name.talk], g3: g3[name.talk] });
-
-    log('ใส่ไมค์');
-    // An explicit empty list means "no mics"; only a missing list falls back to the default mic.
-    const mics = Array.isArray(ctx.devices.mics) ? ctx.devices.mics : ['default'];
-    const audioKind = mics.some(Boolean) ? await this.kind('audioIn') : null;
-    for (let i = 0; i < 3; i++) {
-      const micName = SRC.mic(i);
-      if (i >= mics.length || !mics[i]) {
-        if (existing.has(micName)) {
-          await this.removeInputEverywhere(micName);
-          existing.delete(micName);
-        }
-        continue;
-      }
-      await this.ensureInput(micName, audioKind, { [DEVICE_PROP[audioKind]]: mics[i] }, [name.main, name.talk, name.presentation], existing);
-      await this.ensureMicFilters(micName);
-    }
+    log('ใส่กล้อง ไมค์ จอแชร์ และแขก');
+    await this.syncDevices(ctx, existing);
 
     if (ctx.musicFile) {
       log('ใส่เพลงรอ');
@@ -263,35 +240,181 @@ export class Installer {
     await this.obs.call('RemoveInput', { inputName }).catch(() => {});
   }
 
+  /** Mic chain, in order: Gain → Noise Suppression → Compressor (off until chosen) → Limiter. */
   async ensureMicFilters(inputName) {
     const { filters } = await this.obs.call('GetSourceFilterList', { sourceName: inputName });
     const names = new Set(filters.map((f) => f.filterName));
-    if (!names.has('IX Noise Suppression')) {
-      await this.obs.call('CreateSourceFilter', { sourceName: inputName, filterName: 'IX Noise Suppression', filterKind: 'noise_suppress_filter_v2', filterSettings: { method: 'rnnoise' } }).catch(() => {});
+    const chain = [
+      [FX.gain, 'gain_filter', { db: 0 }, true],
+      [FX.noise, 'noise_suppress_filter_v2', { method: 'rnnoise' }, true],
+      [FX.comp, 'compressor_filter', COMP_PRESETS.speech, false],
+      [FX.limiter, 'limiter_filter', { threshold: -6, release_time: 60 }, true]
+    ];
+    for (const [filterName, filterKind, filterSettings, on] of chain) {
+      if (names.has(filterName)) continue;
+      const made = await this.obs.call('CreateSourceFilter', { sourceName: inputName, filterName, filterKind, filterSettings }).then(() => true, () => false);
+      if (made && !on) await this.obs.call('SetSourceFilterEnabled', { sourceName: inputName, filterName, filterEnabled: false }).catch(() => {});
     }
-    if (!names.has('IX Limiter')) {
-      await this.obs.call('CreateSourceFilter', { sourceName: inputName, filterName: 'IX Limiter', filterKind: 'limiter_filter', filterSettings: { threshold: -6, release_time: 60 } }).catch(() => {});
-    }
-  }
-
-  /** Show 1–3 guest frames in Talk. Item ids are looked up when not given. */
-  async applyTalkLayout(n, ids) {
-    const sceneName = SCENES.find((s) => s.id === 'talk').obs;
-    const get = async (src) => this.itemId(sceneName, src);
-    const items = [ids?.cam ?? (await get(SRC.camera)), ids?.g2 ?? (await get(SRC.guest2)), ids?.g3 ?? (await get(SRC.guest3))];
-    const frames = talkFrames(n);
-    for (let i = 0; i < 3; i++) {
-      const id = items[i];
-      if (id == null) continue;
-      const on = i < n;
-      await this.obs.call('SetSceneItemEnabled', { sceneName, sceneItemId: id, sceneItemEnabled: on });
-      if (on) await this.place(sceneName, id, inner(frames[i]));
+    let index = 0;
+    for (const [filterName] of chain) {
+      await this.obs.call('SetSourceFilterIndex', { sourceName: inputName, filterName, filterIndex: index }).then(() => index++, () => {});
     }
   }
 
-  /** List selectable devices for camera, screen and mics (read from OBS's own property lists). */
+  /** OBS settings for one device. Camera resolution is only set on Windows (DirectShow). */
+  deviceSettings(type, dev, inputKind) {
+    const prop = DEVICE_PROP[inputKind];
+    if (type === 'guest') return { url: dev.url || 'about:blank' };
+    if (type === 'mic') return { [prop]: dev.device || 'default' };
+    const out = dev.device && prop ? { [prop]: dev.device } : {};
+    if (type === 'camera' && inputKind === 'dshow_input') {
+      if (RES[dev.res]) Object.assign(out, { res_type: 1, resolution: RES[dev.res], frame_interval: 333333 });
+      else out.res_type = 0;
+    }
+    return out;
+  }
+
+  /** Like ensureInput, but leaves a running device alone when nothing changed
+   *  (re-applying DirectShow settings restarts the camera), and puts new items under the graphics. */
+  async ensureDevice(name, kind, settings, sceneNames, existing, createSettings = settings) {
+    const ids = {};
+    if (!existing.has(name)) {
+      const res = await this.obs.call('CreateInput', { sceneName: sceneNames[0], inputName: name, inputKind: kind, inputSettings: createSettings, sceneItemEnabled: false });
+      existing.set(name, kind);
+      ids[sceneNames[0]] = res.sceneItemId;
+      await this.obs.call('SetSceneItemIndex', { sceneName: sceneNames[0], sceneItemId: res.sceneItemId, sceneItemIndex: 0 });
+    } else if (existing.get(name) !== kind) {
+      throw new Error(`${name} ใน OBS เป็น source คนละประเภท · ลบออกจาก OBS แล้วกดซ่อม Scene`);
+    } else {
+      const { inputSettings } = await this.obs.call('GetInputSettings', { inputName: name });
+      if (Object.entries(settings).some(([k, v]) => inputSettings[k] !== v)) {
+        await this.obs.call('SetInputSettings', { inputName: name, inputSettings: settings, overlay: true });
+      }
+    }
+    for (const sceneName of sceneNames) {
+      if (ids[sceneName]) continue;
+      ids[sceneName] = await this.itemId(sceneName, name);
+      if (ids[sceneName] == null) {
+        ids[sceneName] = (await this.obs.call('CreateSceneItem', { sceneName, sourceName: name, sceneItemEnabled: false })).sceneItemId;
+        await this.obs.call('SetSceneItemIndex', { sceneName, sceneItemId: ids[sceneName], sceneItemIndex: 0 });
+      }
+    }
+    return ids;
+  }
+
+  /**
+   * Make OBS match the device lists: create what is missing, update what changed, remove
+   * IX device inputs that are no longer listed, then lay the scenes out.
+   * ctx = { devices: {cameras, screens, mics}, guests, layout }
+   */
+  async syncDevices(ctx, existing) {
+    existing ??= await this.inputNames();
+    const { cameras, screens, mics } = ctx.devices;
+    const guests = ctx.guests || [];
+    const wanted = new Set([...cameras, ...screens, ...mics, ...guests].map((d) => d.obs));
+    for (const inputName of [...existing.keys()]) {
+      if (MANAGED_INPUT.test(inputName) && !wanted.has(inputName)) {
+        await this.removeInputEverywhere(inputName);
+        existing.delete(inputName);
+      }
+    }
+    const content = [SCENE.main, SCENE.talk, SCENE.presentation];
+    if (cameras.length) {
+      const kind = await this.kind('video');
+      for (const cam of cameras) await this.ensureDevice(cam.obs, kind, this.deviceSettings('camera', cam, kind), content, existing);
+    }
+    if (screens.length) {
+      const kind = await this.kind('screen');
+      for (const scr of screens) await this.ensureDevice(scr.obs, kind, this.deviceSettings('screen', scr, kind), [SCENE.presentation], existing);
+    }
+    if (guests.length) {
+      const kind = await this.kind('browser');
+      for (const g of guests) {
+        await this.ensureDevice(g.obs, kind, this.deviceSettings('guest', g, kind), [SCENE.talk], existing, browserSettings(g.url || 'about:blank'));
+      }
+    }
+    if (mics.length) {
+      const kind = await this.kind('audioIn');
+      for (const mic of mics) {
+        const ids = await this.ensureDevice(mic.obs, kind, this.deviceSettings('mic', mic, kind), content, existing);
+        // Audio-only items: on in every content scene so a scene switch never drops a mic.
+        for (const [sceneName, sceneItemId] of Object.entries(ids)) {
+          await this.obs.call('SetSceneItemEnabled', { sceneName, sceneItemId, sceneItemEnabled: true });
+        }
+        await this.ensureMicFilters(mic.obs);
+      }
+    }
+    await this.applyLayout(ctx.layout, ctx.devices, guests);
+  }
+
+  async sceneItems(sceneName) {
+    const { sceneItems } = await this.obs.call('GetSceneItemList', { sceneName });
+    return new Map(sceneItems.map((it) => [it.sourceName, it]));
+  }
+
+  async setEnabled(sceneName, item, on) {
+    if (item && item.sceneItemEnabled !== on) {
+      await this.obs.call('SetSceneItemEnabled', { sceneName, sceneItemId: item.sceneItemId, sceneItemEnabled: on });
+    }
+  }
+
+  /** Cut to another camera in Main and Presentation: show the new one first, then hide the rest. */
+  async showCamera(cameras, activeObs) {
+    for (const sceneName of [SCENE.main, SCENE.presentation]) {
+      const items = await this.sceneItems(sceneName);
+      await this.setEnabled(sceneName, items.get(activeObs), true);
+      for (const cam of cameras) if (cam.obs !== activeObs) await this.setEnabled(sceneName, items.get(cam.obs), false);
+    }
+  }
+
+  async showScreen(screens, activeObs) {
+    const items = await this.sceneItems(SCENE.presentation);
+    await this.setEnabled(SCENE.presentation, items.get(activeObs), true);
+    for (const scr of screens) if (scr.obs !== activeObs) await this.setEnabled(SCENE.presentation, items.get(scr.obs), false);
+  }
+
+  /** Position and show/hide every camera, screen and guest for the resolved layout. */
+  async applyLayout(layout, devices, guests) {
+    const { cameras, screens } = devices;
+    const main = await this.sceneItems(SCENE.main);
+    for (const cam of cameras) {
+      const it = main.get(cam.obs);
+      if (it) await this.place(SCENE.main, it.sceneItemId, { x: 0, y: 0, w: CANVAS.w, h: CANVAS.h });
+    }
+    const pres = await this.sceneItems(SCENE.presentation);
+    for (const cam of cameras) {
+      const it = pres.get(cam.obs);
+      if (it) await this.fillCrop(SCENE.presentation, it.sceneItemId, inner(PRESENTATION.camera));
+    }
+    for (const scr of screens) {
+      const it = pres.get(scr.obs);
+      if (it) await this.place(SCENE.presentation, it.sceneItemId, inner(PRESENTATION.screen));
+    }
+    if (layout.camera) await this.showCamera(cameras, layout.camera.obs);
+    if (layout.screen) await this.showScreen(screens, layout.screen.obs);
+    await this.applyTalkLayout(layout, cameras, guests);
+  }
+
+  /** Talk: each box shows one camera or guest; sources without a box are hidden. */
+  async applyTalkLayout(layout, cameras, guests) {
+    const sceneName = SCENE.talk;
+    const items = await this.sceneItems(sceneName);
+    const frames = talkFrames(layout.talk.length);
+    const boxOf = new Map(layout.talk.map((b, i) => [b.obs, i]));
+    for (const src of [...cameras, ...guests]) {
+      const it = items.get(src.obs);
+      if (!it) continue;
+      const i = boxOf.get(src.obs);
+      if (i == null) { await this.setEnabled(sceneName, it, false); continue; }
+      await this.fillCrop(sceneName, it.sceneItemId, inner(frames[i]));
+      await this.setEnabled(sceneName, it, true);
+    }
+  }
+
+  /** Selectable devices for cameras, screens and mics, read from OBS's own property lists. */
   async listDevices() {
     const out = { camera: [], screen: [], mic: [] };
+    const existing = await this.inputNames();
     const read = async (inputName, kind) => {
       const prop = DEVICE_PROP[kind];
       if (!prop) return [];
@@ -302,11 +425,21 @@ export class Installer {
         return [];
       }
     };
-    const existing = await this.inputNames();
-    if (existing.has(SRC.camera)) out.camera = await read(SRC.camera, existing.get(SRC.camera));
-    if (existing.has(SRC.screen)) out.screen = await read(SRC.screen, existing.get(SRC.screen));
-    const mic = [...existing.keys()].find((n) => n.startsWith('IX Mic '));
-    if (mic) out.mic = await read(mic, existing.get(mic));
+    for (const [key, type] of [['camera', 'video'], ['screen', 'screen'], ['mic', 'audioIn']]) {
+      let kind;
+      try { kind = await this.kind(type); } catch { continue; }
+      const all = [...existing];
+      const name = all.find(([n, k]) => k === kind && MANAGED_INPUT.test(n))?.[0] || all.find(([, k]) => k === kind)?.[0];
+      if (name) { out[key] = await read(name, kind); continue; }
+      // Nothing of this kind yet: read the list from a hidden throwaway input.
+      const probe = `IX Probe ${key}`;
+      try {
+        await this.obs.call('CreateInput', { sceneName: SCENE.main, inputName: probe, inputKind: kind, inputSettings: {}, sceneItemEnabled: false });
+        out[key] = await read(probe, kind);
+      } catch {} finally {
+        await this.removeInputEverywhere(probe);
+      }
+    }
     return out;
   }
 }

@@ -40,8 +40,8 @@ test('refreshing an already routed Waiting overlay preserves the OBS mute settin
 
 test('the audio permission sent to Waiting follows its own OBS mixer channel', () => {
   const live = Object.create(Live.prototype);
-  live.store = { show: { partners: [] } };
-  live.state = { program: 'waiting', audio: [{ name: SRC.music, muted: false }] };
+  live.store = { show: { partners: [] }, station: { devices: { cameras: [], screens: [], mics: [] } } };
+  live.state = { program: 'waiting', down: [], audio: [{ name: SRC.music, muted: false }] };
   assert.equal(live.snapshot('overlay').live.waitingClipAudio, false);
   live.state.audio.push({ name: inputName, muted: true });
   assert.equal(live.snapshot('overlay').live.waitingClipAudio, false);
