@@ -78,7 +78,7 @@
   </header>
 
   <nav class="jump" aria-label="ไปที่หัวข้อ">
-    <a href="#start">เริ่มใช้</a><a href="#panel">หน้าควบคุม</a><a href="#scenes">7 Scene</a><a href="#before">ก่อนไลฟ์</a><a href="#during">ระหว่างไลฟ์</a><a href="#help">ติดปัญหา</a>
+    <a href="#start">เริ่มใช้</a><a href="#panel">หน้าควบคุม</a><a href="#devices">อุปกรณ์</a><a href="#talk">กล้อง · สนทนา</a><a href="#mixer">Mixer</a><a href="#scenes">7 Scene</a><a href="#before">ก่อนไลฟ์</a><a href="#during">ระหว่างไลฟ์</a><a href="#help">ติดปัญหา</a>
   </nav>
 
   <!-- 1 -->
@@ -94,8 +94,7 @@
     <details>
       <summary>ขั้นตอนละเอียด (กล้อง ไมค์ เพลงรอ)</summary>
       <ol>
-        <li>แท็บ <span class="ui">ตั้งค่า</span> → การ์ด “กล้องและไมค์” → <span class="ui">โหลดรายการ</span></li>
-        <li>เลือกกล้อง จอที่จะแชร์ และไมค์ → <span class="ui blue">บันทึกอุปกรณ์</span> → <span class="ui blue">ติดตั้งใหม่ / ซ่อม Scene</span></li>
+        <li>แท็บ <span class="ui">ตั้งค่า</span> → การ์ด “อุปกรณ์ของเครื่องนี้” → เลือกกล้อง ไมค์ และจอแชร์ในแต่ละแถว (มีผลใน OBS ทันที) · ดูหัวข้อ <a href="#devices">อุปกรณ์</a></li>
         <li>เพลงรอ (ไม่บังคับ): วางไฟล์ mp3 ในโฟลเดอร์ <code>data/music</code> แล้วกดติดตั้งใหม่</li>
         <li>ปิดโปรแกรมจาก <span class="ui">ตั้งค่า → โปรแกรม Iconnex Live → ปิดโปรแกรม Iconnex Live</span> ได้ โดย OBS จะยังทำงานต่อ</li>
       </ol>
@@ -144,11 +143,62 @@
         <li><span class="num" style="background:#F59E0B">1</span><div><b>เริ่ม / จบไลฟ์</b><span class="t">กดค้าง 1.5 วินาที (กันกดพลาด)</span></div></li>
         <li><span class="num" style="background:#F59E0B">2</span><div><b>Scene</b><span class="t">แตะ = ขึ้นจอทันที · การ์ดขาวขอบแดง = กำลังออกอากาศ</span></div></li>
         <li><span class="num" style="background:#F59E0B">3</span><div><b>Safe (ฉุกเฉิน)</b><span class="t">ตัดไปหน้าพัก + ปิดไมค์ทั้งหมดทันที</span></div></li>
-        <li><span class="num" style="background:#F59E0B">4</span><div><b>ป้ายชื่อ · Overlay · ข้อความ</b><span class="t">แตะชื่อ = ขึ้นป้าย 8 วิ · เปิด/ปิดกราฟิกทีละชิ้น</span></div></li>
-        <li><span class="num" style="background:#F59E0B">5</span><div><b>Mixer</b><span class="t">ดูสัญญาณ L/R ปรับระดับเสียง และตั้งชื่อกับสีของแต่ละช่องจากตั้งค่าช่อง</span></div></li>
+        <li><span class="num" style="background:#F59E0B">4</span><div><b>ป้ายชื่อ · สนทนา · Overlay · ข้อความ</b><span class="t">แตะชื่อ = ขึ้นป้าย 8 วิ · จัดกรอบหน้าสนทนา · เปิด/ปิดกราฟิกทีละชิ้น</span></div></li>
+        <li><span class="num" style="background:#F59E0B">5</span><div><b>ไมค์ · Mixer</b><span class="t">ปิด/เปิดไมค์ · ปรับเสียงละเอียดในแท็บ Mixer</span></div></li>
         <li><span class="num" style="background:#F59E0B">6</span><div><b>บนจอตอนนี้</b><span class="t">ภาพเดียวกับที่คนดูเห็น</span></div></li>
       </ol>
     </div>
+    <div class="note">มีกล้องหรือจอแชร์มากกว่า 1 ตัว จะมีแถว <span class="ui">กล้อง</span> / <span class="ui">จอแชร์</span> ใต้ปุ่ม Scene เพิ่มขึ้นมา (ดู <a href="#talk">กล้อง · สนทนา</a>)</div>
+  </section>
+
+  <!-- devices -->
+  <section id="devices">
+    <h2>อุปกรณ์: เพิ่ม · เช็ก · ลบ</h2>
+    <p class="sub">แท็บ <span class="ui">ตั้งค่า</span> → การ์ด “อุปกรณ์ของเครื่องนี้” · ทำบนคอมหรือ iPad (มือถือดูได้อย่างเดียว)</p>
+    <div class="grid g3">
+      <div class="card step"><h3><span class="num">1</span>เพิ่ม</h3><p>กด <span class="ui blue">+ เพิ่มกล้อง</span> <span class="ui blue">+ เพิ่มไมค์</span> <span class="ui blue">+ เพิ่มจอ</span> หรือ <span class="ui blue">+ เพิ่มแขก</span> แล้วเลือกอุปกรณ์จากรายการ ตั้งชื่อให้จำง่าย เช่น “กล้องหน้า” “ไมค์พิธีกร”</p></div>
+      <div class="card step"><h3><span class="num">2</span>เช็กว่าถูกตัว</h3><p>กล้องและจอมี <b>ภาพตัวอย่าง</b> · ไมค์มี <b>แถบเสียง</b> พูดใส่ไมค์แล้วแถบต้องขยับ ถ้าไม่ขยับแปลว่าเลือกผิดตัว</p></div>
+      <div class="card step"><h3><span class="num">3</span>ลบ</h3><p>กดไอคอนถังขยะท้ายแถว อุปกรณ์จะหายจากทุก Scene · <b>ลบระหว่างไลฟ์หรืออัดไม่ได้</b> ให้ปิดเสียงหรือเปลี่ยนกล้องแทน</p></div>
+    </div>
+    <table style="margin-top:16px">
+      <tr><td>ใส่ได้สูงสุด</td><td>กล้อง 4 · ไมค์ 8 · จอแชร์ 2 · แขกทางไกล 4</td></tr>
+      <tr><td>แขกทางไกล (VDO.Ninja)</td><td>วางลิงก์ view ของแขกในแถวของแขกคนนั้น แล้วเลือกกรอบในหน้าสนทนา</td></tr>
+      <tr><td>ความละเอียดกล้อง</td><td>ค่าเริ่มต้น 1080p 30fps · เครื่องช้าให้เปิด <span class="ui">ขั้นสูง</span> เลือก 720p</td></tr>
+      <tr><td>ต่อกล้องหรือไมค์ใหม่แล้วไม่มีในรายการ</td><td>กด <span class="ui">โหลดรายชื่ออุปกรณ์ใหม่</span></td></tr>
+    </table>
+  </section>
+
+  <!-- talk -->
+  <section id="talk">
+    <h2>สลับกล้อง · หน้าสนทนา</h2>
+    <p class="sub">อยู่ในแท็บ <span class="ui">ควบคุมสด</span></p>
+    <div class="grid g2">
+      <div class="card"><h3>สลับกล้อง</h3><p>แตะชื่อกล้องในแถว <span class="ui">กล้อง</span> ใต้ปุ่ม Scene ภาพเปลี่ยนทันที (ไม่มีเอฟเฟกต์) ใช้ได้ทั้งหน้าหลักและหน้านำเสนอ · ปุ่มสีน้ำเงิน = กล้องที่ออกจออยู่ · ขอบแดง = กล้องไม่มีภาพ</p></div>
+      <div class="card"><h3>หน้าสนทนา</h3><p>แท็บ <span class="ui">สนทนา</span> → เลือกจำนวนกรอบ 1–4 → แต่ละกรอบเลือก <b>กล้องหรือแขก</b> และ <b>ชื่อใต้กรอบ</b> · เลือกภาพที่กรอบอื่นใช้อยู่ ระบบจะสลับสองกรอบให้เอง</p></div>
+    </div>
+    <svg viewBox="0 0 960 156" role="img" aria-label="หน้าตาหน้าสนทนาแบบ 1 ถึง 4 กรอบ" style="width:100%;height:auto;margin-top:14px">
+      <g font-size="15" font-weight="600" fill="#0A1F44" text-anchor="middle">
+        <g><rect width="220" height="124" rx="10" fill="#EEF2F8"/><rect x="45" y="24" width="130" height="73" rx="6" fill="#3A3A40" stroke="#fff" stroke-width="3"/><text x="110" y="148">1 กรอบ</text></g>
+        <g transform="translate(246,0)"><rect width="220" height="124" rx="10" fill="#EEF2F8"/><rect x="12" y="37" width="94" height="53" rx="6" fill="#3A3A40" stroke="#fff" stroke-width="3"/><rect x="114" y="37" width="94" height="53" rx="6" fill="#3A3A40" stroke="#fff" stroke-width="3"/><text x="110" y="148">2 กรอบ</text></g>
+        <g transform="translate(492,0)"><rect width="220" height="124" rx="10" fill="#EEF2F8"/><rect x="10" y="30" width="114" height="64" rx="6" fill="#3A3A40" stroke="#fff" stroke-width="3"/><rect x="128" y="30" width="54" height="30" rx="4" fill="#3A3A40" stroke="#fff" stroke-width="3"/><rect x="128" y="64" width="54" height="30" rx="4" fill="#3A3A40" stroke="#fff" stroke-width="3"/><rect x="188" y="40" width="24" height="40" rx="4" fill="#fff"/><text x="110" y="148">3 กรอบ</text></g>
+        <g transform="translate(738,0)"><rect width="220" height="124" rx="10" fill="#EEF2F8"/><rect x="10" y="16" width="78" height="44" rx="5" fill="#3A3A40" stroke="#fff" stroke-width="3"/><rect x="92" y="16" width="78" height="44" rx="5" fill="#3A3A40" stroke="#fff" stroke-width="3"/><rect x="10" y="64" width="78" height="44" rx="5" fill="#3A3A40" stroke="#fff" stroke-width="3"/><rect x="92" y="64" width="78" height="44" rx="5" fill="#3A3A40" stroke="#fff" stroke-width="3"/><rect x="178" y="40" width="32" height="40" rx="4" fill="#fff"/><text x="110" y="148">4 กรอบ</text></g>
+      </g>
+    </svg>
+    <div class="note">กล้องหลุดระหว่างไลฟ์: คนดูจะเห็นพื้นน้ำเงินกับโลโก้แทนจอดำ และหน้าควบคุมขึ้นแถบแดงบอกชื่อกล้อง → เสียบสายใหม่ หรือแตะเปลี่ยนไปกล้องอื่น</div>
+  </section>
+
+  <!-- mixer -->
+  <section id="mixer">
+    <h2>Mixer</h2>
+    <p class="sub">แท็บ <span class="ui">Mixer</span> · ปรับเสียงละเอียดได้ที่ <span class="ui">ตั้งค่าช่อง</span> ของไมค์แต่ละตัว</p>
+    <table>
+      <tr><td>ฟังในหูฟัง</td><td>ฟังเสียงช่องนั้นผ่านหูฟังของคอม · <b>ใส่หูฟังก่อนเปิด</b> ถ้าเปิดออกลำโพงจะเกิดเสียงหอน</td></tr>
+      <tr><td>Gain · ขยายเสียงไมค์</td><td>ไมค์เบาเกินไปแม้เลื่อนระดับเสียงสุดแล้ว → เพิ่มทีละ 3 dB</td></tr>
+      <tr><td>ตัดเสียงรบกวน</td><td>เปิดไว้เป็นปกติ ตัดเสียงแอร์และพัดลม · ปิดเมื่อเล่นดนตรี</td></tr>
+      <tr><td>Compressor</td><td><b>พูด</b> = เสียงดังเบาเสมอกัน (แนะนำสำหรับพิธีกร) · <b>ดัง</b> = คนพูดเสียงดังหรือตะโกน · <b>ปิด</b> = เสียงธรรมชาติ</td></tr>
+      <tr><td>ชดเชยเสียงช้ากว่าภาพ</td><td>ปากขยับก่อนได้ยินเสียง → ใส่ 50–200 ms จนตรงกัน</td></tr>
+      <tr><td>ซ่อนช่องนี้</td><td>ช่องที่ไม่ใช้ เอาออกจาก Mixer ให้ดูง่าย · กด <span class="ui">แสดงช่องที่ซ่อน</span> ที่หัว Mixer เพื่อเรียกกลับ</td></tr>
+    </table>
   </section>
 
   <!-- 3 -->
@@ -158,7 +208,7 @@
     <div class="grid g3">
       <div class="scene"><img src="img/scene-starting.jpg" alt="ภาพหน้า เริ่มเร็วๆ นี้"><div><b>เริ่มเร็วๆ นี้</b><small>STARTING</small><p>ก่อนเริ่ม · นับถอยหลัง + เพลงรอ</p></div></div>
       <div class="scene"><img src="img/scene-main.jpg" alt="ภาพหน้า หลัก"><div><b>หลัก</b><small>MAIN</small><p>กล้องเต็มจอ · ใช้เป็นหลัก</p></div></div>
-      <div class="scene"><img src="img/scene-talk.jpg" alt="ภาพหน้า สนทนา"><div><b>สนทนา</b><small>TALK</small><p>คุยกับแขก 1–3 คน</p></div></div>
+      <div class="scene"><img src="img/scene-talk.jpg" alt="ภาพหน้า สนทนา"><div><b>สนทนา</b><small>TALK</small><p>1–4 กรอบ · กล้องหรือแขกทางไกล</p></div></div>
       <div class="scene"><img src="img/scene-presentation.jpg" alt="ภาพหน้า นำเสนอ"><div><b>นำเสนอ</b><small>PRESENTATION</small><p>แชร์จอ / สไลด์ + กล้องข้าง</p></div></div>
       <div class="scene"><img src="img/scene-brb.jpg" alt="ภาพหน้า พักสักครู่"><div><b>พักสักครู่</b><small>BRB</small><p>พักกลางไลฟ์ · ไมค์ไม่ออก</p></div></div>
       <div class="scene"><img src="img/scene-ending.jpg" alt="ภาพหน้า จบไลฟ์"><div><b>จบไลฟ์</b><small>ENDING</small><p>ขอบคุณ + Partner + QR</p></div></div>
@@ -199,7 +249,9 @@
       <tr><td>มือถือสแกนแล้วเปิดไม่ขึ้น</td><td>ต่อ Wi‑Fi วงเดียวกับคอม · ลองเลือกวงเครือข่ายอื่นในการ์ด QR · เช็กว่ากด Allow ใน Firewall แล้ว</td></tr>
       <tr><td>รหัสผ่าน OBS ไม่ถูกต้อง</td><td>คัดลอก Server Password จาก OBS ใหม่ แล้วกดบันทึกและเชื่อมต่อ</td></tr>
       <tr><td>ต่อ OBS ไม่ได้</td><td>เปิด OBS ก่อน และติ๊ก Enable WebSocket server ไว้</td></tr>
-      <tr><td>กล้องจอดำ</td><td>เลือกกล้องใหม่ในตั้งค่า → ติดตั้งใหม่ · ปิด Zoom/LINE ที่ใช้กล้องอยู่</td></tr>
+      <tr><td>แถบแดง “กล้อง … หลุด” / กล้องขึ้นโลโก้</td><td>เสียบสายกล้องใหม่ หรือแตะเปลี่ยนกล้อง · ปิด Zoom/LINE ที่ใช้กล้องอยู่ · เช็กการ์ดอุปกรณ์ว่าเลือกกล้องถูกตัว</td></tr>
+      <tr><td>พูดแล้วแถบเสียงไม่ขยับ</td><td>การ์ดอุปกรณ์ → เปลี่ยนไมค์ในแถวนั้นจนแถบขยับ · ดูว่าไม่ได้กดปิดเสียงไว้</td></tr>
+      <tr><td>เสียงหอน</td><td>ปิด <span class="ui">ฟังในหูฟัง</span> ทุกช่องใน Mixer หรือใช้หูฟังแทนลำโพง</td></tr>
       <tr><td>กราฟิกค้าง / ไม่อัปเดต</td><td>แท็บตั้งค่า → <span class="ui">รีเฟรชกราฟิกใน OBS</span></td></tr>
       <tr><td>Scene ใน OBS เพี้ยน</td><td>แท็บตั้งค่า → <span class="ui blue">ติดตั้งใหม่ / ซ่อม Scene</span></td></tr>
       <tr><td>มีคนอื่นคุมได้</td><td>แท็บตั้งค่า → <span class="ui">รีเซ็ต token</span> แล้วส่ง QR ใหม่เฉพาะทีม</td></tr>
