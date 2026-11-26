@@ -702,6 +702,19 @@ export class Live {
         return;
       }
       case 'talk': return this.talkChange(a);
+      case 'presLayout': {
+        if (a.mode !== 'split' && a.mode !== 'full') throw new Error('รูปแบบหน้านำเสนอไม่ถูกต้อง');
+        if (show.presLayout === a.mode) return;
+        show.presLayout = a.mode;
+        this.store.saveShow();
+        // Whichever side covers more goes first: OBS before the graphics drop their background,
+        // the graphics' background before OBS shrinks the screen back.
+        const obsMove = () => this.state.installed && this.queueDevices(() => this.installer.applyPresLayout(this.layout(), this.store.station.devices));
+        if (a.mode === 'full') await obsMove();
+        this.hub.changed();
+        if (a.mode === 'split') await obsMove();
+        return;
+      }
       case 'mixerFx': return this.mixerFx(a);
       case 'reloadOverlays':
         return this.reloadOverlays();

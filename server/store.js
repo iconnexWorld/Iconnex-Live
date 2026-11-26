@@ -53,6 +53,7 @@ const DEFAULT_SHOW = () => ({
   talk: { count: 1, names: true, boxes: Array.from({ length: TALK_MAX }, () => ({ src: null, speakerId: null })) },
   activeCamera: null,
   activeScreen: null,
+  presLayout: 'split',
   transition: 'wipe',
   audioFade: true,
   countdownMinutes: 5

@@ -21,6 +21,7 @@
     return Array.from({ length: count }, (_, i) => ({ x: x0 + i * (w + gap), y: 136 + (800 - h) / 2, w, h }));
   }
   const PRES = { screen: { x: 40, y: 40, w: 1360, h: 765 }, camera: { x: 1440, y: 120, w: 440, h: 550 } };
+  const PRES_CIRCLE = { x: 1560, y: 596, w: 320 }; // full-screen Presentation camera (server PRES_FULL)
   const BAR_H = 76, TICK_H = 52;
   const SLIDE_MS = 6000;
 
@@ -48,6 +49,7 @@
   // Count 2 fills the width; 1, 3 and 4 leave a right column for the QR and Partner card.
   const talkColumn = () => talkCount() !== 2;
   const camDown = (id) => !!id && (S.live.down || []).includes(id);
+  const presFull = () => SCENE === 'presentation' && S.live.layout?.pres === 'full';
   const downHtml = (big) => `<div class="cam-down ${big ? 'big' : ''}"><img src="${MARK_W}" alt=""></div>`;
   const platedSpeakers = () => (S.live.layout?.names === false ? [] : talkBoxes().map((b) => b.speakerId).filter(Boolean));
   const activeSpeaker = () => {
@@ -231,6 +233,7 @@
     let pos = `right:48px;bottom:calc(var(--dock) + ${card ? 268 : 40}px)`;
     let cls = '';
     if (SCENE === 'presentation') pos = 'left:1440px;top:780px;width:440px';
+    if (presFull()) { pos = `right:${1920 - PRES_CIRCLE.x + 32}px;bottom:calc(var(--dock) + 32px)`; cls = 'compact'; }
     if (SCENE === 'talk') {
       cls = 'compact';
       if (talkColumn()) { pos = 'right:40px;top:420px;width:280px'; cls += ' stack'; }
@@ -269,20 +272,32 @@
   // Own region (not inside the header) so turning it on/off animates in and out.
   R.talkBadge = [() => S.show.overlays.badge, (on) => on ? `<div class="abs badge flat talk-badge upd a-drop ${IN(200, 'drop')}"><div class="live"><i class="dot"></i>LIVE</div><div class="sep"></div><div class="clock" data-clock>${clockText()}</div></div>` : ''];
 
-  R.presStage = [() => camDown(S.live.layout?.camera?.id), (down) => {
+  R.presStage = [() => ({ down: camDown(S.live.layout?.camera?.id), full: presFull() }), ({ down, full }) => {
+    // Full: the screen is the whole picture; only a ring around the round camera.
+    if (full) return `<div class="abs pres-ring upd a-pop ${IN(150, 'pop')}">${down ? downHtml(false) : ''}</div>`;
     const holes = [innerOf(PRES.screen), innerOf(PRES.camera)];
     const fr = (f, inside = '') => `<div class="abs frame sm" style="left:${f.x}px;top:${f.y}px;width:${f.w}px;height:${f.h}px">${inside}</div>`;
     return maskSvg(holes, '#EEF2F8', false) + fr(PRES.screen) + fr(PRES.camera, down ? downHtml(false) : '');
   }];
 
-  R.presBadge = [() => S.show.overlays.badge, (on) => on ? `<span class="abs live-chip pres-chip upd a-drop ${IN(120, 'drop')}"><i></i>LIVE</span>` : ''];
+  R.presBadge = [() => !presFull() && S.show.overlays.badge, (on) => on ? `<span class="abs live-chip pres-chip upd a-drop ${IN(120, 'drop')}"><i></i>LIVE</span>` : ''];
 
-  R.presSide = [() => ({ sp: S.show.speakers[0] || null, topic: S.show.overlays.qr && S.show.info.promoUrl ? '' : S.show.info.topic }), (d) => `
+  R.presSide = [() => (presFull() ? null : { sp: S.show.speakers[0] || null, topic: S.show.overlays.qr && S.show.info.promoUrl ? '' : S.show.info.topic }), (d) => d ? `
     <div class="abs pres-side ${IN(0, 'drop')}"><div class="logo-pill"><img class="mark" src="${MARK_W}" alt=""><img class="word" src="${WORD_W}" alt=""></div></div>
     <div class="abs pres-info">${d.sp ? `<div class="n upd ${IN(150)}">${esc(d.sp.name)}</div><div class="r upd ${IN(220)}">${esc(d.sp.role)}</div>` : ''}
-      ${d.topic ? `<hr class="in a-line" style="--d:300ms"><div class="k ${IN(360)}">TOPIC</div><div class="t ${IN(420)}">${esc(d.topic)}</div>` : ''}</div>`];
+      ${d.topic ? `<hr class="in a-line" style="--d:300ms"><div class="k ${IN(360)}">TOPIC</div><div class="t ${IN(420)}">${esc(d.topic)}</div>` : ''}</div>` : ''];
 
-  R.presSub = [() => S.show.info.subtopic || '', (sub) => sub ? `<div class="abs pres-sub"><b class="${IN(200, 'pop')}">หัวข้อย่อย</b><span class="upd a-left ${IN(280, 'left')}">${esc(sub)}</span></div>` : ''];
+  // Full: logo + LIVE in one small pill top-right, the speaker's name on the camera ring.
+  R.presFull = [() => (presFull() ? { logo: S.show.overlays.logo, live: S.show.overlays.badge, sp: S.show.speakers[0]?.name || '' } : null), (d) => {
+    if (!d) return '';
+    const live = d.live ? `<span class="live-chip"><i></i>LIVE</span>` : '';
+    const corner = d.logo || d.live ? `<div class="abs pres-corner upd a-drop ${IN(0, 'drop')}">${d.logo ? `<img class="mark" src="${MARK_W}" alt=""><img class="word" src="${WORD_W}" alt="">` : ''}${live}</div>` : '';
+    const c = PRES_CIRCLE;
+    const name = d.sp ? `<div class="abs pres-name" style="left:${c.x - 40}px;top:${c.y + c.w - 22}px;width:${c.w + 80}px"><span class="upd a-rise ${IN(300)}">${esc(d.sp)}</span></div>` : '';
+    return corner + name;
+  }];
+
+  R.presSub = [() => (presFull() ? '' : S.show.info.subtopic || ''), (sub) => sub ? `<div class="abs pres-sub"><b class="${IN(200, 'pop')}">หัวข้อย่อย</b><span class="upd a-left ${IN(280, 'left')}">${esc(sub)}</span></div>` : ''];
 
   // Starting Soon
   R.startingBg = [() => 1, () => `
@@ -420,7 +435,7 @@
     main: ['mainDown', 'logo', 'badge', 'dock', 'partners', 'promo', 'lowerThird'],
     talk: ['talkStage', 'header', 'talkBadge', 'dock', 'partners', 'promo', 'lowerThird'],
     // Presentation already names the speaker in its side column, so no lower third here.
-    presentation: ['presStage', 'presSide', 'presBadge', 'presSub', 'dock', 'promo'],
+    presentation: ['presStage', 'presSide', 'presBadge', 'presSub', 'presFull', 'dock', 'promo'],
     starting: ['startingBg', 'startingBody', 'startingPeople', 'startingPartners'],
     brb: ['brbBg', 'brbBody', 'brbShowcase'],
     ending: ['endingBody', 'endingPartners'],

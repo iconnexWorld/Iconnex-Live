@@ -1,11 +1,19 @@
 // Builds (or repairs) the "Iconnex Live" scene collection over obs-websocket.
 // Safe to run again: existing inputs are updated, missing ones created.
 // Never touches other scene collections (ADR 0002).
-import { COLLECTION, SCENES, SRC, CANVAS, talkFrames, PRESENTATION, inner } from './scenes.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { COLLECTION, SCENES, SRC, CANVAS, talkFrames, PRESENTATION, PRES_FULL, PRES_CAM_SCENE, inner } from './scenes.js';
 import { MANAGED_INPUT } from './devices.js';
+import { DATA_DIR } from './store.js';
+import { circleMaskPng } from './png.js';
 
 const SCENE = Object.fromEntries(SCENES.map((s) => [s.id, s.obs]));
 const RES = { 1080: '1920x1080', 720: '1280x720' };
+const CIRCLE_MASK = 'IX Circle Mask';
+// shortcut: OBS reads the mask from this machine's disk, so with OBS on another computer the
+// full-screen camera shows square; send the PNG over (or draw it with a shader) if that setup matters.
+const MASK_FILE = path.join(DATA_DIR, 'presentation-circle-mask.png');
 export const FX = { gain: 'IX Gain', noise: 'IX Noise Suppression', comp: 'IX Compressor', limiter: 'IX Limiter' };
 export const COMP_PRESETS = {
   speech: { ratio: 4, threshold: -18, attack_time: 6, release_time: 60, output_gain: 0 },
@@ -319,9 +327,10 @@ export class Installer {
       }
     }
     const content = [SCENE.main, SCENE.talk, SCENE.presentation];
+    await this.ensurePresCamScene(cameras);
     if (cameras.length) {
       const kind = await this.kind('video');
-      for (const cam of cameras) await this.ensureDevice(cam.obs, kind, this.deviceSettings('camera', cam, kind), content, existing);
+      for (const cam of cameras) await this.ensureDevice(cam.obs, kind, this.deviceSettings('camera', cam, kind), [SCENE.main, SCENE.talk, PRES_CAM_SCENE], existing);
     }
     if (screens.length) {
       const kind = await this.kind('screen');
@@ -347,6 +356,38 @@ export class Installer {
     await this.applyLayout(ctx.layout, ctx.devices, guests);
   }
 
+  /**
+   * Presentation shows its camera through a nested scene so a circle mask can be applied
+   * to it (a filter on the camera itself would also cut it round in Main and Talk).
+   */
+  async ensurePresCamScene(cameras) {
+    const obs = this.obs;
+    const { scenes } = await obs.call('GetSceneList');
+    if (!scenes.some((s) => s.sceneName === PRES_CAM_SCENE)) await obs.call('CreateScene', { sceneName: PRES_CAM_SCENE });
+    const pres = await this.sceneItems(SCENE.presentation);
+    // Older installs put the cameras straight into Presentation.
+    for (const cam of cameras) {
+      const old = pres.get(cam.obs);
+      if (old) await obs.call('RemoveSceneItem', { sceneName: SCENE.presentation, sceneItemId: old.sceneItemId });
+    }
+    if (!pres.has(PRES_CAM_SCENE)) {
+      const { sceneItemId } = await obs.call('CreateSceneItem', { sceneName: SCENE.presentation, sourceName: PRES_CAM_SCENE, sceneItemEnabled: true });
+      await this.place(SCENE.presentation, sceneItemId, { x: 0, y: 0, w: CANVAS.w, h: CANVAS.h });
+      // Above the shared screen, under the graphics.
+      const overlay = pres.get(SRC.overlay('presentation'));
+      if (overlay) await obs.call('SetSceneItemIndex', { sceneName: SCENE.presentation, sceneItemId, sceneItemIndex: overlay.sceneItemIndex });
+    }
+    if (!fs.existsSync(MASK_FILE)) fs.writeFileSync(MASK_FILE, circleMaskPng(CANVAS.w, CANVAS.h, PRES_FULL.camera));
+    const { filters } = await obs.call('GetSourceFilterList', { sourceName: PRES_CAM_SCENE });
+    if (!filters.some((f) => f.filterName === CIRCLE_MASK)) {
+      await obs.call('CreateSourceFilter', {
+        sourceName: PRES_CAM_SCENE, filterName: CIRCLE_MASK, filterKind: 'mask_filter_v2',
+        filterSettings: { type: 'mask_alpha_filter.effect', image_path: MASK_FILE, stretch: false, color: 0xffffff, opacity: 1 }
+      });
+      await obs.call('SetSourceFilterEnabled', { sourceName: PRES_CAM_SCENE, filterName: CIRCLE_MASK, filterEnabled: false });
+    }
+  }
+
   async sceneItems(sceneName) {
     const { sceneItems } = await this.obs.call('GetSceneItemList', { sceneName });
     return new Map(sceneItems.map((it) => [it.sourceName, it]));
@@ -360,7 +401,7 @@ export class Installer {
 
   /** Cut to another camera in Main and Presentation: show the new one first, then hide the rest. */
   async showCamera(cameras, activeObs) {
-    for (const sceneName of [SCENE.main, SCENE.presentation]) {
+    for (const sceneName of [SCENE.main, PRES_CAM_SCENE]) {
       const items = await this.sceneItems(sceneName);
       await this.setEnabled(sceneName, items.get(activeObs), true);
       for (const cam of cameras) if (cam.obs !== activeObs) await this.setEnabled(sceneName, items.get(cam.obs), false);
@@ -381,18 +422,28 @@ export class Installer {
       const it = main.get(cam.obs);
       if (it) await this.place(SCENE.main, it.sceneItemId, { x: 0, y: 0, w: CANVAS.w, h: CANVAS.h });
     }
-    const pres = await this.sceneItems(SCENE.presentation);
-    for (const cam of cameras) {
-      const it = pres.get(cam.obs);
-      if (it) await this.fillCrop(SCENE.presentation, it.sceneItemId, inner(PRESENTATION.camera));
-    }
-    for (const scr of screens) {
-      const it = pres.get(scr.obs);
-      if (it) await this.place(SCENE.presentation, it.sceneItemId, inner(PRESENTATION.screen));
-    }
+    await this.applyPresLayout(layout, devices);
     if (layout.camera) await this.showCamera(cameras, layout.camera.obs);
     if (layout.screen) await this.showScreen(screens, layout.screen.obs);
     await this.applyTalkLayout(layout, cameras, guests);
+  }
+
+  /** Presentation split (screen + camera column) or full (screen fills, circle camera). */
+  async applyPresLayout(layout, { cameras, screens }) {
+    const full = layout.pres === 'full';
+    // Mask first when going round, last when going back, so the camera never shows square.
+    if (full) await this.obs.call('SetSourceFilterEnabled', { sourceName: PRES_CAM_SCENE, filterName: CIRCLE_MASK, filterEnabled: true }).catch(() => {});
+    const cams = await this.sceneItems(PRES_CAM_SCENE);
+    for (const cam of cameras) {
+      const it = cams.get(cam.obs);
+      if (it) await this.fillCrop(PRES_CAM_SCENE, it.sceneItemId, full ? PRES_FULL.camera : inner(PRESENTATION.camera));
+    }
+    const pres = await this.sceneItems(SCENE.presentation);
+    for (const scr of screens) {
+      const it = pres.get(scr.obs);
+      if (it) await this.place(SCENE.presentation, it.sceneItemId, full ? { x: 0, y: 0, w: CANVAS.w, h: CANVAS.h } : inner(PRESENTATION.screen));
+    }
+    if (!full) await this.obs.call('SetSourceFilterEnabled', { sourceName: PRES_CAM_SCENE, filterName: CIRCLE_MASK, filterEnabled: false }).catch(() => {});
   }
 
   /** Talk: each box shows one camera or guest; sources without a box are hidden. */

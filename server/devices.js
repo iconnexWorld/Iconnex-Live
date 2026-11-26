@@ -105,6 +105,7 @@ export function resolveLayout(show, station) {
       : { kind: null, id: null, obs: null, name: '', speakerId: box.speakerId || null, waiting: false });
   }
   return {
+    pres: show.presLayout === 'full' ? 'full' : 'split',
     camera: camera ? { id: camera.id, obs: camera.obs } : null,
     screen: screen ? { id: screen.id, obs: screen.obs } : null,
     talk: boxes,

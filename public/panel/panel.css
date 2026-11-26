@@ -258,6 +258,7 @@ body[data-ptab=audio] .col-main { width: 100%; }
 /* tools */
 .tools { padding: 16px; gap: 14px; }
 .tools .seg { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); background: var(--raise); border-radius: 22px; }
+.tools .seg.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .tools .seg button { height: 40px; padding: 0; border-radius: 18px; font-size: 14px; }
 .pane { display: none; flex-direction: column; gap: 10px; }
 body[data-tool=lt] .pane-lt, body[data-tool=ov] .pane-ov, body[data-tool=text] .pane-text { display: flex; }

@@ -52,4 +52,10 @@ export const PRESENTATION = {
   camera: { x: 1440, y: 120, w: 440, h: 550 }
 };
 
+// Presentation (full): the screen fills the canvas; the camera is a circle bottom-right,
+// high enough to clear the tallest dock (Partner 76 + Ticker 52) with its name plate.
+// OBS shows it through a nested scene with an alpha mask (server/png.js draws the mask).
+export const PRES_FULL = { camera: { x: 1560, y: 596, w: 320, h: 320 } };
+export const PRES_CAM_SCENE = 'IX · Presentation Camera';
+
 export const inner = (f) => ({ x: f.x + FRAME_BORDER, y: f.y + FRAME_BORDER, w: f.w - FRAME_BORDER * 2, h: f.h - FRAME_BORDER * 2 });

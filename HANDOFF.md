@@ -106,12 +106,21 @@
 - Panel: แท็บข้อมูลไลฟ์ → กลุ่ม “ย้ายข้อมูลไลฟ์ (Show Package)” · คู่มือมีหัวข้อ `#move` · เทสต์ `tests/show-package.test.js`
 - ทดสอบแล้ว: unit test, round-trip ผ่าน HTTP บนเซิร์ฟเวอร์ scratch, แตก/บีบใหม่ด้วย .NET ZipFile · ยังไม่ทดสอบ: ไฟล์คลิปใหญ่หลาย GB, อัปโหลดจาก iPad จริง
 
+## รอบ Presentation สไลด์เต็มจอ (2026-11-26 เย็น)
+
+- `show.presLayout` = `split` | `full` · action `presLayout` · panel แท็บเครื่องมือ “จัดจอ” (เดิมชื่อ “สนทนา”) มีปุ่ม แบ่งจอ / สไลด์เต็มจอ
+- OBS: กล้องใน Presentation ไม่ได้ใส่ตรงๆ แล้ว แต่อยู่ใน Scene ซ้อน `IX · Presentation Camera` (ตอนซ่อม Scene ระบบลบ camera item เก่าออกจาก Presentation ให้เอง) · Scene ซ้อนนี้มีฟิลเตอร์ `IX Circle Mask` (`mask_filter_v2`, alpha) อ่านรูป `data/presentation-circle-mask.png` ที่ `server/png.js` วาด · full = เปิด mask + จอแชร์เต็ม canvas + กล้อง crop 1:1 ที่ `PRES_FULL.camera` (1560,596,320) · split = ปิด mask + กลับพิกัดเดิม
+- ลำดับตอนสลับ: ไป full → OBS ก่อนแล้วค่อยบอก overlay; กลับ split → overlay ก่อน (พื้นหลังบังไว้) แล้วค่อย OBS
+- Overlay full: วงแหวนขาว + ป้ายชื่อใต้วง + pill โลโก้/LIVE มุมขวาบน + QR ซ้ายของวง; ซ่อนคอลัมน์ขวาและหัวข้อย่อย · ตำแหน่งวงอยู่ 3 ที่ต้องตรงกัน: `server/scenes.js PRES_FULL`, `overlay.js PRES_CIRCLE`, `overlay.css .pres-ring`
+- ข้อจำกัด: ถ้า OBS อยู่คนละเครื่อง รูป mask ไม่มีบนเครื่อง OBS → กล้องเป็นสี่เหลี่ยม (`shortcut:` ใน installer.js) · Ticker/Partner Bar ทับขอบล่างสไลด์
+- ทดสอบแล้ว: unit test, เลย์เอาต์ overlay ในเบราว์เซอร์ 1920×1080 (วง/ชื่อ/QR ไม่ทับ dock สูงสุด 128px), ปุ่มใน panel · **ยังไม่ทดสอบใน OBS จริง** (ตอนทำ IconnexLive.exe จาก dist คุม OBS อยู่) → ต้องเช็ก: Scene ซ้อนถูกสร้าง, mask ตัดวงกลมจริง, ลำดับ layer (กล้องอยู่เหนือจอแชร์ ใต้ overlay), สลับกล้องใน full
+
 ## งานที่เหลือ (เรียงตามความสำคัญ)
 
 1. ทดสอบกับอุปกรณ์จริง: Safe mode, mute, มิเตอร์เสียง, Studio Mode/TAKE, อัดวิดีโอ (และสตรีมจริงเมื่อผู้ใช้พร้อม)
 2. ทดสอบบนเครื่องอื่นจริง + สแกน QR จากมือถือ (Firewall)
 3. ✅ Export/Import Show Package (ดูหัวข้อรอบ 2026-11-26 ด้านบน) — ยังไม่ได้ลองนำเข้าบนเครื่องอื่นจริง
-4. Presentation แบบจอเต็ม + กล้องวงกลม (ตอนนี้มีแค่แบบแบ่งจอ)
+4. ⚠️ Presentation สไลด์เต็มจอ + กล้องวงกลม — โค้ดเสร็จ ยังไม่ได้ทดสอบใน OBS จริง (ดูหัวข้อด้านบน)
 5. เพลงรอค่อยๆ เบาลงตอนออกจาก Starting Soon / BRB
 6. หน้าแก้ Brand Kit เต็มรูปแบบ (สี, โลโก้ช่อง) — ตอนนี้แก้ได้แค่โซเชียลและ tagline
 7. ไอคอน `.exe`, code signing, build สำหรับ Mac (ต้องสั่งบน Mac)

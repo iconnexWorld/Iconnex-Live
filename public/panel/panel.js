@@ -94,6 +94,7 @@
         };
       }
       case 'partnerMode': return { apply: (s) => { s.show.partnerMode = p.mode; }, done: (s) => s.show.partnerMode === p.mode };
+      case 'presLayout': return { apply: (s) => { s.show.presLayout = p.mode; }, done: (s) => s.show.presLayout === p.mode };
       case 'safe': {
         const back = S.live.safe.prevScene;
         return {
@@ -548,12 +549,14 @@
         <select data-talk-sp="${i}" aria-label="ป้ายชื่อกรอบ ${i + 1}" ${lay.names ? '' : 'disabled'}><option value="">ไม่มีป้ายชื่อ</option>${sh.speakers.map((sp) => `<option value="${esc(sp.id)}" ${sp.id === b.speakerId ? 'selected' : ''}>${esc(sp.name)}</option>`).join('')}</select></div>`;
     }).join('');
     paint('secTools', `
-      <div class="seg">${[['lt', 'ป้ายชื่อ'], ['talk', 'สนทนา'], ['ov', 'Overlay'], ['text', 'ข้อความ']].map(([id, t]) => `<button class="${ui.tool === id ? 'on' : ''}" data-act="tool" data-v="${id}">${t}</button>`).join('')}</div>
+      <div class="seg">${[['lt', 'ป้ายชื่อ'], ['talk', 'จัดจอ'], ['ov', 'Overlay'], ['text', 'ข้อความ']].map(([id, t]) => `<button class="${ui.tool === id ? 'on' : ''}" data-act="tool" data-v="${id}">${t}</button>`).join('')}</div>
       <div class="pane pane-lt"><span class="small muted">แตะชื่อเพื่อขึ้นป้าย · ซ่อนเองใน ${sh.lowerThirdSeconds} วินาที</span>${speakers}</div>
       <div class="pane pane-ov">
         <div>${ovRow('logo', 'โลโก้ช่อง')}${ovRow('badge', 'ป้าย LIVE + นาฬิกา')}${ovRow('partner', 'Partner', partnerSub)}${ovRow('ticker', 'Ticker', tickerSub)}${ovRow('qr', 'Promo QR', qrSub)}</div>
       </div>
       <div class="pane pane-talk">
+        <div class="field"><span>หน้านำเสนอ</span><div class="seg sm two">${[['split', 'แบ่งจอ'], ['full', 'สไลด์เต็มจอ']].map(([m, t]) => `<button class="${(sh.presLayout || 'split') === m ? 'on' : ''}" data-act="presLayout" data-v="${m}">${t}</button>`).join('')}</div></div>
+        <span class="small muted">สไลด์เต็มจอ: กล้องเป็นวงกลมมุมขวาล่าง · เปลี่ยนตอนที่หน้านำเสนอยังไม่ออกจอจะเนียนที่สุด</span>
         <div class="field"><span>จำนวนกรอบในหน้าสนทนา</span><div class="seg sm talk-count">${counts}</div></div>
         <span class="small muted">แต่ละกรอบ: เลือกกล้องหรือแขก แล้วเลือกชื่อที่ขึ้นใต้กรอบ</span>
         <div class="talk-boxes">${boxes}</div>
@@ -872,6 +875,7 @@
       case 'safe': act('safe', { on: !S.live.safe.active }); break;
       case 'overlay': act('overlay', { key: v, on: b.dataset.on === '1' }); break;
       case 'talkCount': act('talk', { count: Number(v) }); break;
+      case 'presLayout': act('presLayout', { mode: v }); break;
       case 'talkNames': act('talk', { names: !(S.live.layout?.names ?? true) }); break;
       case 'camera': act('camera', { id: v }); break;
       case 'screen': act('screen', { id: v }); break;

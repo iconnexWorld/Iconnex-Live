@@ -91,3 +91,33 @@ test('camera probe tells a transparent frame from a picture', () => {
   assert.equal(pngHasPicture(png(4, 3, [0, 0, 0, 255])), true);
   assert.equal(pngHasPicture(Buffer.from('nope')), false);
 });
+
+test('full-screen Presentation masks the camera before moving it, and unmasks last going back', async () => {
+  const { Installer } = await import('../server/installer.js');
+  const { PRES_CAM_SCENE, PRES_FULL } = await import('../server/scenes.js');
+  const calls = [];
+  const obs = { async call(type, data) {
+    calls.push([type, data]);
+    if (type === 'GetSceneItemList') {
+      const items = data.sceneName === PRES_CAM_SCENE ? [{ sourceName: 'IX Camera a', sceneItemId: 1 }] : [{ sourceName: 'IX Screen b', sceneItemId: 2 }];
+      return { sceneItems: items };
+    }
+    if (type === 'GetSceneItemTransform') return { sceneItemTransform: { sourceWidth: 1920, sourceHeight: 1080 } };
+    return {};
+  } };
+  const devices = { cameras: [{ obs: 'IX Camera a' }], screens: [{ obs: 'IX Screen b' }] };
+  const installer = new Installer(obs);
+  await installer.applyPresLayout({ pres: 'full' }, devices);
+  const kinds = calls.map(([t]) => t);
+  assert.equal(kinds[0], 'SetSourceFilterEnabled');
+  assert.equal(calls[0][1].filterEnabled, true);
+  const placed = calls.filter(([t]) => t === 'SetSceneItemTransform').map(([, d]) => [d.sceneItemId, d.sceneItemTransform.boundsWidth, d.sceneItemTransform.boundsHeight]);
+  assert.deepEqual(placed, [[1, PRES_FULL.camera.w, PRES_FULL.camera.h], [2, 1920, 1080]]);
+
+  calls.length = 0;
+  await installer.applyPresLayout({ pres: 'split' }, devices);
+  assert.equal(calls.at(-1)[0], 'SetSourceFilterEnabled');
+  assert.equal(calls.at(-1)[1].filterEnabled, false);
+  assert.equal(resolveLayout({ presLayout: 'full' }, { devices: { cameras: [], screens: [] } }).pres, 'full');
+  assert.equal(resolveLayout({ presLayout: 'nonsense' }, { devices: { cameras: [], screens: [] } }).pres, 'split');
+});

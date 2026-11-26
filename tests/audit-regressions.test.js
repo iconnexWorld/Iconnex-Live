@@ -52,7 +52,7 @@ test('repair leaves a custom Program scene in place and supports a disabled micr
   installer.kind = async (type) => { assert.notEqual(type, 'audioIn'); return type; };
   installer.inputNames = async () => new Map();
   installer.ensureInput = async (_, __, ___, names) => Object.fromEntries(names.map((name) => [name, 1]));
-  for (const method of ['place', 'fillCrop', 'applyLayout', 'ensureOverlay', 'ensureTransition']) installer[method] = async () => {};
+  for (const method of ['place', 'fillCrop', 'applyLayout', 'ensureOverlay', 'ensureTransition', 'ensurePresCamScene']) installer[method] = async () => {};
   await installer.install({ devices: { cameras: [], screens: [], mics: [] }, guests: [], layout: { camera: null, screen: null, talk: [] }, overlayUrl: () => 'http://localhost/overlay/' });
   assert.ok(!calls.includes('RemoveScene'));
   assert.ok(!calls.includes('SetCurrentProgramScene'));

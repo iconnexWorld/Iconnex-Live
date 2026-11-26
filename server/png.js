@@ -29,3 +29,29 @@ export function pngHasPicture(buf) {
   }
   return false;
 }
+
+/** RGBA PNG, transparent except an anti-aliased white disc: the alpha mask for the circle camera. */
+export function circleMaskPng(width, height, { x, y, w }) {
+  const r = w / 2, cx = x + r, cy = y + r;
+  const stride = 1 + width * 4;
+  const raw = Buffer.alloc(stride * height);
+  for (let py = Math.floor(y); py < Math.min(height, Math.ceil(y + w)); py++) {
+    for (let px = Math.floor(x); px < Math.min(width, Math.ceil(x + w)); px++) {
+      const a = Math.max(0, Math.min(1, r - Math.hypot(px + 0.5 - cx, py + 0.5 - cy) + 0.5));
+      if (a) raw.writeUInt32BE((0xffffff00 | Math.round(a * 255)) >>> 0, py * stride + 1 + px * 4);
+    }
+  }
+  const chunk = (type, data) => {
+    const out = Buffer.alloc(12 + data.length);
+    out.writeUInt32BE(data.length, 0);
+    out.write(type, 4, 'latin1');
+    data.copy(out, 8);
+    out.writeUInt32BE(zlib.crc32(out.subarray(4, 8 + data.length)), 8 + data.length);
+    return out;
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr.set([8, 6, 0, 0, 0], 8);
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}

@@ -203,6 +203,17 @@ img { display: block; }
 .pres-info hr { border: 0; height: 1px; background: var(--line); margin: 18px 0; transform-origin: left; }
 .pres-info .k { font-weight: 700; font-size: 13px; letter-spacing: .18em; color: #7A8AA6; }
 .pres-info .t { font-size: 22px; font-weight: 500; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+/* Same circle as PRES_CIRCLE in overlay.js and PRES_FULL in server/scenes.js. */
+.pres-ring { left: 1554px; top: 590px; width: 320px; height: 320px; border: 6px solid #fff; border-radius: 50%; box-shadow: 0 10px 36px rgba(0,0,0,.3); box-sizing: content-box; }
+.pres-ring .cam-down { border-radius: 50%; }
+.pres-ring .cam-down img { width: 38%; }
+.pres-corner { right: 40px; top: 36px; display: flex; align-items: center; gap: 12px; height: 52px; padding: 0 8px 0 10px; border-radius: 10px; background: var(--blue); box-shadow: 0 6px 24px rgba(0,0,0,.22); }
+.pres-corner .mark { width: 36px; height: 36px; }
+.pres-corner .word { height: 16px; width: 144px; margin-right: 6px; }
+.pres-corner .live-chip { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 10px; border-radius: 6px; background: #fff; font-weight: 800; font-size: 14px; letter-spacing: .1em; color: var(--ink); }
+.pres-corner .live-chip i { width: 9px; height: 9px; border-radius: 50%; background: var(--red); animation: ix-pulse 1.6s ease-in-out infinite; }
+.pres-name { display: flex; justify-content: center; }
+.pres-name span { max-width: 100%; padding: 6px 18px; border-radius: 8px; background: var(--blue); color: #fff; font-size: 22px; font-weight: 700; line-height: 1.45; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: 0 6px 20px rgba(0,0,0,.25); }
 .pres-sub { left: 40px; top: 826px; width: 1360px; display: flex; align-items: center; gap: 14px; font-size: 22px; line-height: 1.45; }
 .pres-sub b { padding: 6px 14px; border-radius: 6px; background: var(--blue); color: #fff; font-weight: 600; font-size: 16px; white-space: nowrap; }
 .pres-sub span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
