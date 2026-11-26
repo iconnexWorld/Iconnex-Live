@@ -77,7 +77,22 @@
       case 'transition': return { apply: (s) => { s.show.transition = p.kind; }, done: (s) => s.show.transition === p.kind };
       case 'audioFade': return { apply: (s) => { s.show.audioFade = p.on; }, done: (s) => s.show.audioFade === p.on };
       case 'studio': return { apply: (s) => { s.live.studio = p.on; }, done: (s) => s.live.studio === p.on };
-      case 'talkSlots': return { apply: (s) => { s.show.talkSlots = p.n; }, done: (s) => s.show.talkSlots === p.n };
+      case 'camera': return {
+        apply: (s) => { s.show.activeCamera = p.id; const cam = s.station.devices.cameras.find((c) => c.id === p.id); if (cam && s.live.layout) s.live.layout.camera = { id: cam.id, obs: cam.obs }; },
+        done: (s) => s.live.layout?.camera?.id === p.id
+      };
+      case 'talk': {
+        if (p.count == null) return null;
+        return {
+          apply: (s) => {
+            s.show.talk.count = p.count;
+            const t = s.live.layout.talk;
+            while (t.length < p.count) t.push({ kind: null, id: null, obs: null, name: '', speakerId: null });
+            t.length = p.count;
+          },
+          done: (s) => s.live.layout.talk.length === p.count
+        };
+      }
       case 'partnerMode': return { apply: (s) => { s.show.partnerMode = p.mode; }, done: (s) => s.show.partnerMode === p.mode };
       case 'safe': {
         const back = S.live.safe.prevScene;
@@ -220,6 +235,10 @@
     else if (offline) banner = '<div class="banner"><span class="t">ขาดการเชื่อมต่อกับโปรแกรม Iconnex Live · กำลังเชื่อมต่อใหม่…</span></div>';
     else if (!ok) banner = `<div class="banner"><span class="t">ยังไม่ได้เชื่อมต่อ OBS ${L.obs.error ? '· ' + esc(L.obs.error) : ''}</span>${go('ไปที่ตั้งค่า')}</div>`;
     else if (!L.installed) banner = `<div class="banner"><span class="t">ยังไม่ได้ติดตั้ง Scene ของ Iconnex Live ใน OBS เครื่องนี้</span>${go('ติดตั้ง')}</div>`;
+    else if (L.down?.length) {
+      const lost = S.station.devices.cameras.filter((c) => L.down.includes(c.id)).map((c) => c.name).join(', ');
+      banner = `<div class="banner bad" role="alert"><span class="t"><b>${esc(lost)} หลุด</b> · คนดูเห็นโลโก้แทนภาพ ตรวจสายกล้องหรือเปลี่ยนกล้อง</span>${go('ดูอุปกรณ์')}</div>`;
+    }
     paint('banner', banner);
 
     renderScenes();
@@ -269,7 +288,7 @@
       ? '<span class="small muted">เฟดเสียงตาม OBS</span>'
       : `<button class="toggle-btn" data-act="audioFade" aria-pressed="${S.show.audioFade}" ${dis}>เฟดเสียง ${sw(S.show.audioFade)}</button>`;
     const cdRun = L.countdown.endsAt && L.countdown.endsAt > Date.now();
-    const meta = (id) => id === 'talk' ? `${S.show.talkSlots} ช่อง` : (id === 'starting' || id === 'brb') ? (cdRun ? 'กำลังนับ' : '') : '';
+    const meta = (id) => id === 'talk' ? `${L.layout?.talk.length || 1} กรอบ` : (id === 'starting' || id === 'brb') ? (cdRun ? 'กำลังนับ' : '') : '';
     const tiles = S.scenes.map((s, i) => {
       const isP = L.program === s.id;
       const isV = L.studio && L.preview === s.id && !isP;
@@ -288,10 +307,19 @@
     const cdStrip = `<div class="cd-strip ${cdRun ? 'run' : ''}"><div class="t"><b>นับถอยหลัง</b><span>${cdRun ? 'กำลังนับบนจอ' : 'ขึ้นจอใน เริ่มเร็วๆ นี้ และ พักสักครู่'}</span></div>
       <div class="cd"><button class="step" data-act="cd" data-v="-1" aria-label="ลด 1 นาที" ${cdRun ? 'disabled' : ''}>−</button><span class="val" data-cd>${cdText}</span><button class="step" data-act="cd" data-v="1" aria-label="เพิ่ม 1 นาที" ${cdRun ? 'disabled' : ''}>+</button></div>
       <button class="btn ${cdRun ? 'ghost' : ''}" data-act="cdRun">${cdRun ? 'หยุดนับ' : 'เริ่มนับ'}</button></div>`;
+    const { cameras, screens } = S.station.devices;
+    const down = L.down || [];
+    const pickRow = (title, sub, list, active, act) => `<div class="cam-row"><div class="t"><b>${title}</b><span>${sub}</span></div><div class="cam-btns">${list.map((d) => {
+      const lost = act === 'camera' && down.includes(d.id);
+      return `<button class="cam ${d.id === active ? 'on' : ''} ${lost ? 'down' : ''}" data-act="${act}" data-v="${d.id}" ${dis}><b>${esc(d.name)}</b>${lost ? '<small>ไม่มีภาพ</small>' : d.id === active ? '<small>ออกจออยู่</small>' : ''}</button>`;
+    }).join('')}</div></div>`;
+    const camStrip = cameras.length > 1 || screens.length > 1 ? `<div class="cam-strip">
+      ${cameras.length > 1 ? pickRow('กล้อง', 'ตัดภาพทันที · หน้าหลักและนำเสนอ', cameras, L.layout?.camera?.id, 'camera') : ''}
+      ${screens.length > 1 ? pickRow('จอแชร์', 'หน้านำเสนอ', screens, L.layout?.screen?.id, 'screen') : ''}</div>` : '';
     paint('sceneProgram', `<div class="scene-program" data-on-air="${L.stream.active}"><span>${L.stream.active ? 'กำลังออกอากาศ' : 'Program ใน OBS'}</span><b>${connected() ? esc(sceneName(L.program)) : 'ออฟไลน์'}</b></div>`);
     paint('sceneControls', `
       <div class="card-title"><div class="t"><b>Scene</b><span>${L.studio ? 'แตะเพื่อเตรียม แล้วกด TAKE' : 'แตะเพื่อขึ้นจอทันที'}<span class="opt"> · คีย์ลัด 1–${S.scenes.length}</span></span></div></div>
-      <div class="scene-grid">${tiles}</div>${take}${cdStrip}
+      <div class="scene-grid">${tiles}</div>${take}${camStrip}${cdStrip}
       <details class="scene-options" id="sceneOptions" ${ui.sceneOptions ? 'open' : ''}><summary>ตั้งค่าการสลับฉาก · ${esc({ wipe: 'Logo Wipe', fade: 'Fade', cut: 'Cut' }[sh.transition])}</summary>
         <div><div class="seg sm scene-transitions" role="group" aria-label="Transition">${trans}</div>${audioFade}
         <button class="toggle-btn" data-act="studio" ${dis}>Preview ก่อน ${sw(L.studio)}</button></div></details>`);
@@ -301,7 +329,7 @@
   const quickRow = (name) => $('quickAudio').querySelector(`[data-quick-channel="${CSS.escape(name)}"]`);
 
   function renderQuickAudio() {
-    const microphones = S.live.audio.filter((channel) => channel.microphone);
+    const microphones = S.live.audio.filter((channel) => channel.microphone && !channel.hidden);
     const rows = microphones.map(({ name, alias, label }) => `<div class="quick-track" data-quick-channel="${esc(name)}">
       <div class="quick-track-signal"><div><b>${esc(alias || label)}</b><span data-quick-reading>−∞ dBFS</span></div><div class="quick-meter" aria-hidden="true"><i></i></div></div>
       <button class="btn ghost" data-act="mute" data-v="${esc(name)}"></button></div>`).join('');
@@ -326,9 +354,10 @@
   }
 
   function renderAudio() {
-    const list = S.live.audio;
+    const hiddenCount = S.live.audio.filter((a) => a.hidden).length;
+    const list = S.live.audio.filter((a) => ui.showHidden || !a.hidden);
     const dis = connected() ? '' : 'disabled';
-    const rows = list.map(({ name, monitorType }) => `<article class="ch" data-channel="${esc(name)}">
+    const rows = list.map(({ name, monitorType, fx }) => `<article class="ch" data-channel="${esc(name)}">
       <header class="mixer-channel-head">
         <div class="mixer-track-name"><h3 data-track-title></h3><span data-track-source hidden></span></div>
         <span class="mixer-state" data-mixer-state></span>
@@ -349,6 +378,7 @@
         </div>
       </div>
       <div class="mixer-buttons"><button class="btn ghost mixer-mute" data-act="mute" data-v="${esc(name)}" ${dis}></button>
+        ${monitorType ? `<button class="btn ghost mixer-monitor-btn" data-act="monitor" data-v="${esc(name)}" ${dis}>ฟังในหูฟัง</button>` : ''}
         <button class="btn ghost mixer-reset" data-act="volumeReset" data-v="${esc(name)}" title="คืนระดับเสียงเป็น 0 dB" ${dis}>0 dB</button></div>
       <details class="mixer-options" data-mixer-options="${esc(name)}">
         <summary>ตั้งค่าช่อง</summary>
@@ -357,11 +387,18 @@
           <fieldset><legend>สีประจำช่อง</legend><div class="mixer-colors">${Object.entries(mixerColors).map(([color, t]) => `<label title="${t}"><input type="radio" name="color" value="${color}" aria-label="${t}" ${dis}><span data-swatch="${color}">${color ? '' : 'Auto'}</span></label>`).join('')}</div></fieldset>
           <button class="btn sm" type="submit" ${dis}>บันทึกชื่อและสี</button>
         </form>
-        ${monitorType ? `<label class="mixer-monitor"><span>Audio Monitoring</span><select data-monitoring="${esc(name)}" ${dis}>${Object.entries(monitoring).map(([mode, t]) => `<option value="${mode}">${t}</option>`).join('')}</select></label>` : ''}
+        ${fx ? `<div class="mixer-fx">
+          <label class="field"><span>Gain · ขยายเสียงไมค์ <output data-fx-gain-out></output></span><input type="range" min="-30" max="30" step="1" data-fx-gain="${esc(name)}" ${dis}></label>
+          <button type="button" class="toggle-btn" data-act="fxNoise" data-v="${esc(name)}" ${dis}>ตัดเสียงรบกวน <span class="switch"></span></button>
+          <div class="field"><span>Compressor · เกลี่ยเสียงดังเบา</span><div class="seg sm fx-comp">${[['off', 'ปิด'], ['speech', 'พูด'], ['strong', 'ดัง']].map(([mode, t]) => `<button type="button" data-act="fxComp" data-v="${esc(name)}" data-mode="${mode}" ${dis}>${t}</button>`).join('')}</div></div>
+          <label class="field"><span>ชดเชยเสียงช้ากว่าภาพ (ms)</span><input type="number" min="0" max="2000" step="10" inputmode="numeric" data-fx-sync="${esc(name)}" ${dis}></label>
+        </div>` : ''}
+        <button type="button" class="btn sm ghost" data-act="mixHide" data-v="${esc(name)}" ${dis}></button>
       </details>
     </article>`).join('');
     const empty = connected() ? 'ยังไม่พบแชนเนลเสียงใน OBS' : 'เชื่อมต่อ OBS เพื่อควบคุมเสียง';
-    paint('secAudio', `<div class="card-title mixer-title"><div class="t"><h2>Audio Mixer</h2><span>${connected() ? `${list.length} ช่องเสียงจาก OBS` : 'การเชื่อมต่อ OBS หยุดอยู่'}</span></div></div>${rows ? `<div class="audio-grid">${rows}</div>` : `<div class="empty">${empty}</div>`}`);
+    const hiddenBtn = hiddenCount ? `<button class="btn sm ghost" data-act="showHidden">${ui.showHidden ? 'ซ่อนช่องที่ซ่อนไว้' : `แสดงช่องที่ซ่อน (${hiddenCount})`}</button>` : '';
+    paint('secAudio', `<div class="card-title mixer-title"><div class="t"><h2>Audio Mixer</h2><span>${connected() ? `${list.length} ช่องเสียงจาก OBS` : 'การเชื่อมต่อ OBS หยุดอยู่'}</span></div>${hiddenBtn}</div>${rows ? `<div class="audio-grid">${rows}</div>` : `<div class="empty">${empty}</div>`}`);
     for (const channel of list) {
       const row = mixerRow(channel.name);
       if (!row) continue;
@@ -387,8 +424,25 @@
         form.elements.alias.value = channel.alias || '';
         form.elements.color.value = channel.color || '';
       }
-      const monitor = row.querySelector('[data-monitoring]');
-      if (monitor) monitor.value = channel.monitorType;
+      const monitor = row.querySelector('.mixer-monitor-btn');
+      if (monitor) {
+        const on = channel.monitorType && channel.monitorType !== 'OBS_MONITORING_TYPE_NONE';
+        monitor.classList.toggle('on', !!on);
+        monitor.setAttribute('aria-pressed', String(!!on));
+        monitor.textContent = on ? 'ฟังในหูฟัง · เปิด' : 'ฟังในหูฟัง';
+      }
+      const fxBox = row.querySelector('.mixer-fx');
+      if (fxBox && channel.fx) {
+        const { gain, noise, comp, sync } = channel.fx;
+        const g = fxBox.querySelector('[data-fx-gain]');
+        if (g !== document.activeElement) g.value = gain ?? 0;
+        fxBox.querySelector('[data-fx-gain-out]').textContent = `${g.value > 0 ? '+' : ''}${g.value} dB`;
+        fxBox.querySelector('[data-act=fxNoise] .switch').classList.toggle('on', !!noise);
+        fxBox.querySelectorAll('[data-act=fxComp]').forEach((b) => b.classList.toggle('on', b.dataset.mode === comp));
+        const sy = fxBox.querySelector('[data-fx-sync]');
+        if (sy !== document.activeElement) sy.value = sync ?? 0;
+      }
+      row.querySelector('[data-act=mixHide]').textContent = channel.hidden ? 'แสดงช่องนี้ใน Mixer' : 'ซ่อนช่องนี้จาก Mixer';
       const mute = row.querySelector('.mixer-mute');
       mute.dataset.muted = channel.muted ? 0 : 1;
       const muteAction = channel.muted ? 'เปิดเสียง' : 'ปิดเสียง';
@@ -441,6 +495,8 @@
         const label = quick.querySelector('[data-quick-reading]');
         if (label.textContent !== reading) label.textContent = reading;
       }
+      const devMeter = document.querySelector(`[data-dev-meter="${CSS.escape(a.name)}"]`);
+      if (devMeter) devMeter.style.setProperty('--empty', `${100 - position(db)}%`);
       const row = mixerRow(a.name);
       if (!row) continue;
       const held = mixerPeaks.get(a.name) || [];
@@ -482,13 +538,27 @@
     const partnerSub = sh.partners.filter((p) => p.on).length ? (sh.partnerMode === 'bar' ? 'แบบ Bar ด้านล่าง' : 'แบบ Card มุมจอ') : 'ยังไม่มี Partner';
     const tickerSub = sh.info.ticker ? '' : 'ยังไม่ได้ใส่ข้อความ';
     const qrSub = sh.info.promoUrl ? '' : 'ยังไม่ได้ใส่ลิงก์';
-    const slots = [1, 2, 3].map((n) => `<button class="${sh.talkSlots === n ? 'on' : ''}" data-act="talkSlots" data-v="${n}">${n} ช่อง</button>`).join('');
+    const lay = S.live.layout || { talk: [], names: true };
+    const sources = [...S.station.devices.cameras.map((c) => [`camera:${c.id}`, c.name]), ...(sh.guests || []).map((g) => [`guest:${g.id}`, g.name])];
+    const counts = [1, 2, 3, 4].map((n) => `<button class="${lay.talk.length === n ? 'on' : ''}" data-act="talkCount" data-v="${n}" ${n > Math.max(1, sources.length) ? 'disabled' : ''}>${n}</button>`).join('');
+    const boxes = lay.talk.map((b, i) => {
+      const cur = b.kind ? `${b.kind}:${b.id}` : '';
+      return `<div class="talk-box"><span class="no">${i + 1}</span>
+        <select data-talk-src="${i}" aria-label="กรอบ ${i + 1} แสดง">${cur ? '' : '<option value="" selected>— ว่าง —</option>'}${sources.map(([v, t]) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>
+        <select data-talk-sp="${i}" aria-label="ป้ายชื่อกรอบ ${i + 1}" ${lay.names ? '' : 'disabled'}><option value="">ไม่มีป้ายชื่อ</option>${sh.speakers.map((sp) => `<option value="${esc(sp.id)}" ${sp.id === b.speakerId ? 'selected' : ''}>${esc(sp.name)}</option>`).join('')}</select></div>`;
+    }).join('');
     paint('secTools', `
-      <div class="seg">${[['lt', 'ป้ายชื่อ'], ['ov', 'Overlay'], ['text', 'ข้อความ']].map(([id, t]) => `<button class="${ui.tool === id ? 'on' : ''}" data-act="tool" data-v="${id}">${t}</button>`).join('')}</div>
+      <div class="seg">${[['lt', 'ป้ายชื่อ'], ['talk', 'สนทนา'], ['ov', 'Overlay'], ['text', 'ข้อความ']].map(([id, t]) => `<button class="${ui.tool === id ? 'on' : ''}" data-act="tool" data-v="${id}">${t}</button>`).join('')}</div>
       <div class="pane pane-lt"><span class="small muted">แตะชื่อเพื่อขึ้นป้าย · ซ่อนเองใน ${sh.lowerThirdSeconds} วินาที</span>${speakers}</div>
       <div class="pane pane-ov">
         <div>${ovRow('logo', 'โลโก้ช่อง')}${ovRow('badge', 'ป้าย LIVE + นาฬิกา')}${ovRow('partner', 'Partner', partnerSub)}${ovRow('ticker', 'Ticker', tickerSub)}${ovRow('qr', 'Promo QR', qrSub)}</div>
-        <div class="field"><span>จำนวนช่องใน Scene สนทนา (Talk)</span><div class="seg sm" style="display:grid;grid-template-columns:repeat(3,1fr)">${slots}</div></div>
+      </div>
+      <div class="pane pane-talk">
+        <div class="field"><span>จำนวนกรอบในหน้าสนทนา</span><div class="seg sm talk-count">${counts}</div></div>
+        <span class="small muted">แต่ละกรอบ: เลือกกล้องหรือแขก แล้วเลือกชื่อที่ขึ้นใต้กรอบ</span>
+        <div class="talk-boxes">${boxes}</div>
+        <button class="ov-row" data-act="talkNames"><span>ป้ายชื่อใต้กรอบ</span>${sw(lay.names)}</button>
+        <button class="btn sm ghost" data-act="goto" data-v="settings">เพิ่มกล้องหรือแขกในหน้าตั้งค่า</button>
       </div>
       <div class="pane pane-text">
         <label class="field"><span>หัวข้อย่อย (Presentation)</span><input type="text" data-info="subtopic" value="${esc(sh.info.subtopic)}" placeholder="ชื่อสไลด์หรือหัวข้อที่กำลังพูด"></label>
@@ -505,7 +575,8 @@
     const f = (key, label, where, ph, val = i[key]) => `<label class="field"><span class="lbl"><b>${label}</b>${where.map((w) => `<span class="chip">${w}</span>`).join('')}</span><input type="text" data-info="${key}" value="${esc(val)}" placeholder="${esc(ph)}"></label>`;
     const people = S.show.speakers.map((p, idx) => {
       const editing = ui.editingSpeaker === p.id;
-      const slot = idx < S.show.talkSlots ? `Talk ช่อง ${idx + 1}` : 'สำรอง';
+      const at = (S.live.layout?.talk || []).findIndex((b) => b.speakerId === p.id);
+      const slot = at >= 0 ? `Talk กรอบ ${at + 1}` : 'ป้ายชื่อ';
       return `<div class="item ${editing ? 'editing' : ''}"><div class="head"><span class="who"><b>${esc(p.name)}</b><span>${esc(p.role)}</span></span><span class="chip gray">${slot}</span>
           <button class="btn icon" data-act="spEdit" data-v="${p.id}" aria-label="แก้ไข ${esc(p.name)}">${icon(IC.edit, 18)}</button></div>
         ${editing ? `<div class="edit"><input type="text" data-sp="name" value="${esc(p.name)}" aria-label="ชื่อ" placeholder="ชื่อ"><input type="text" data-sp="role" value="${esc(p.role)}" aria-label="ตำแหน่งและบริษัท" placeholder="ตำแหน่ง · บริษัท">
@@ -545,11 +616,8 @@
           </div>
           <button class="btn" type="submit" disabled>อัปเดตบนจอ</button>
         </form>
-        <div class="group"><h3>แขกทางไกล (เช่น VDO.Ninja)</h3>
-        <label class="field"><span class="lbl"><b>ช่อง 2 · ลิงก์</b><span class="chip">Talk</span></span><input type="url" data-guest="0" value="${esc(i.guestUrls[0])}" placeholder="https://vdo.ninja/?view=…"></label>
-        <label class="field"><span class="lbl"><b>ช่อง 3 · ลิงก์</b><span class="chip">Talk</span></span><input type="url" data-guest="1" value="${esc(i.guestUrls[1])}" placeholder="https://vdo.ninja/?view=…"></label></div>
       </div>
-      <div class="card"><div class="card-title"><div class="t"><b>ผู้พูด</b><span>ใช้กับป้ายชื่อ และชื่อในช่อง Talk ตามลำดับ</span></div><button class="btn sm" data-act="spAdd">+ เพิ่ม</button></div>
+      <div class="card"><div class="card-title"><div class="t"><b>ผู้พูด</b><span>ใช้กับป้ายชื่อ และป้ายใต้กรอบสนทนา (เลือกในแผงควบคุมสด › สนทนา)</span></div><button class="btn sm" data-act="spAdd">+ เพิ่ม</button></div>
         <div class="list">${people || '<div class="empty">ยังไม่มีผู้พูด</div>'}</div></div>`);
   }
 
@@ -647,6 +715,45 @@
       <div class="list">${rows || '<div class="empty">ยังไม่มี Partner · กด “+ เพิ่ม Partner”</div>'}</div></div>`);
   }
 
+  function devicesCard(stepNo) {
+    const st = S.station, L = S.live, d = ui.devices, lim = S.limits || {};
+    const onAir = L.stream.active || L.record.active;
+    const can = L.installed && connected();
+    const opts = (list, value, extra = []) => {
+      const all = [...extra, ...(list || [])];
+      const missing = value && !all.some((x) => x.id === value);
+      return (value ? '' : '<option value="" selected>— เลือกอุปกรณ์ —</option>')
+        + (missing ? `<option value="${esc(value)}" selected>อุปกรณ์เดิม (ตอนนี้ไม่พบ)</option>` : '')
+        + all.map((x) => `<option value="${esc(x.id)}" ${x.id === value ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
+    };
+    const name = (kind, dev) => `<input type="text" class="dev-name" data-dev-name="${kind}:${dev.id}" value="${esc(dev.name)}" maxlength="40" aria-label="ชื่อที่แสดงของ ${esc(dev.name)}" ${can ? '' : 'disabled'}>`;
+    const del = (kind, dev) => `<button class="btn icon ghost" data-act="devDel" data-kind="${kind}" data-v="${dev.id}" aria-label="ลบ ${esc(dev.name)}" title="${onAir ? 'ลบระหว่างไลฟ์หรืออัดไม่ได้' : 'ลบ'}" ${can && !onAir ? '' : 'disabled'}>${icon(IC.trash, 18)}</button>`;
+    const preview = (dev) => `<div class="dev-preview"><img data-preview="${esc(dev.obs)}" alt=""><span>${L.down?.includes(dev.id) ? 'ไม่มีภาพ' : 'ภาพตัวอย่าง'}</span></div>`;
+    const select = (kind, dev, list, extra) => `<select data-dev-device="${kind}:${dev.id}" aria-label="อุปกรณ์ของ ${esc(dev.name)}" ${can ? '' : 'disabled'}>${opts(list, dev.device, extra)}</select>`;
+    const sec = (kind, title, unit, list, rows, hint = '') => `<section class="dev-sec">
+      <div class="dev-head"><b>${title}</b><span class="muted">${list.length}/${lim[kind] ?? '-'}</span>
+        <button class="btn sm" data-act="devAdd" data-v="${kind}" ${can && list.length < (lim[kind] ?? 0) ? '' : 'disabled'}>+ เพิ่ม${unit}</button></div>
+      ${hint ? `<span class="small muted">${hint}</span>` : ''}
+      ${rows || `<div class="empty">ยังไม่มี${unit}</div>`}</section>`;
+    const cams = st.devices.cameras.map((c) => `<div class="dev-row has-preview">${preview(c)}<div class="dev-fields">${name('camera', c)}${select('camera', c, d?.camera)}
+      <details class="dev-adv"><summary>ขั้นสูง</summary><label class="field"><span>ความละเอียด</span><select data-dev-res="${c.id}" ${can ? '' : 'disabled'}>${[['1080', '1080p · 30fps'], ['720', '720p · 30fps (เครื่องช้า)'], ['auto', 'ตามค่าของกล้อง']].map(([v, t]) => `<option value="${v}" ${c.res === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label></details></div>${del('camera', c)}</div>`).join('');
+    const mics = st.devices.mics.map((m) => `<div class="dev-row"><div class="dev-fields">${name('mic', m)}${select('mic', m, d?.mic, [{ id: 'default', name: 'ไมค์หลักของระบบ' }])}
+      <div class="dev-meter" data-dev-meter="${esc(m.obs)}" aria-hidden="true"><i></i></div></div>${del('mic', m)}</div>`).join('');
+    const scrs = st.devices.screens.map((c) => `<div class="dev-row has-preview">${preview(c)}<div class="dev-fields">${name('screen', c)}${select('screen', c, d?.screen)}</div>${del('screen', c)}</div>`).join('');
+    const guests = (S.show.guests || []).map((g) => `<div class="dev-row"><div class="dev-fields">${name('guest', g)}
+      <input type="url" data-dev-url="${g.id}" value="${esc(g.url)}" placeholder="https://vdo.ninja/?view=…" aria-label="ลิงก์ของ ${esc(g.name)}" ${can ? '' : 'disabled'}></div>${del('guest', g)}</div>`).join('');
+    return `<div class="card devices-card"><div class="card-title">${stepNo(3, st.devices.cameras.length > 0 && st.devices.mics.length > 0)}<div class="t"><b>อุปกรณ์ของเครื่องนี้</b><span>เพิ่ม ลบ หรือเปลี่ยน แล้วมีผลใน OBS ทันที · ลบได้เมื่อไม่ได้ไลฟ์หรืออัด</span></div>
+        <button class="btn sm ghost" data-act="loadDevices" ${can ? '' : 'disabled'}>โหลดรายชื่ออุปกรณ์ใหม่</button></div>
+      ${!L.installed ? '<div class="empty">ติดตั้ง Scene ก่อน แล้วระบบจะดึงรายชื่ออุปกรณ์จาก OBS มาให้เลือก</div>' : `
+      <div class="dev-phone-note empty">เพิ่มหรือลบอุปกรณ์ได้บนคอมพิวเตอร์หรือ iPad · บนมือถือคุมเสียงได้ที่ Mixer</div>
+      <div class="dev-body">
+        ${sec('camera', 'กล้อง', 'กล้อง', st.devices.cameras, cams)}
+        ${sec('mic', 'ไมค์', 'ไมค์', st.devices.mics, mics, 'พูดใส่ไมค์ แถบต้องขยับ ถ้าไม่ขยับแปลว่าเลือกผิดตัว')}
+        ${sec('screen', 'จอแชร์ (หน้านำเสนอ)', 'จอ', st.devices.screens, scrs)}
+        ${sec('guest', 'แขกทางไกล (เช่น VDO.Ninja)', 'แขก', S.show.guests || [], guests, 'วางลิงก์ view ของแขก แล้วเลือกกรอบในแผงควบคุมสด › สนทนา')}
+      </div>`}</div>`;
+  }
+
   function renderSettings() {
     const st = S.station, L = S.live;
     const nets = ui.pairing || [];
@@ -672,15 +779,7 @@
       <button class="btn ghost" data-act="reloadOverlays" ${L.installed ? '' : 'disabled'}>รีเฟรชกราฟิกใน OBS (ถ้าภาพค้างหรือไม่อัปเดต)</button>
       ${L.install.log.length ? `<div class="log">${L.install.log.map(esc).join('<br>')}</div>` : ''}</div>`;
 
-    const d = ui.devices;
-    const sel = (id, list, value, empty) => `<select id="${id}"><option value="">${empty}</option>${(list || []).map((x) => `<option value="${esc(x.id)}" ${x.id === value ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`;
-    const mics = st.devices.mics || [];
-    const devices = `<div class="card"><div class="card-title">${stepNo(3, (st.devices.mics || []).length > 0)}<div class="t"><b>กล้องและไมค์ของเครื่องนี้</b><span>เลือกแล้วกดบันทึก จากนั้นกด “ติดตั้งใหม่ / ซ่อม Scene”</span></div><button class="btn sm ghost" data-act="loadDevices" ${L.installed ? '' : 'disabled'}>โหลดรายการ</button></div>
-      ${!L.installed ? '<div class="empty">ติดตั้ง Scene ก่อน แล้วระบบจะดึงรายชื่ออุปกรณ์จาก OBS มาให้เลือก</div>' : d ? `
-        <label class="field"><span>กล้อง</span>${sel('devCamera', d.camera, st.devices.camera, 'ค่าเริ่มต้นของ OBS')}</label>
-        <label class="field"><span>จอที่จะแชร์ (Presentation)</span>${sel('devScreen', d.screen, st.devices.screen, 'ค่าเริ่มต้นของ OBS')}</label>
-        ${[0, 1, 2].map((i) => `<label class="field"><span>ไมค์ ${i + 1}</span>${sel('devMic' + i, [{ id: 'default', name: 'ไมค์หลักของระบบ' }, ...(d.mic || [])], mics[i] || '', i === 0 ? 'ไม่ใช้' : 'ไม่ใช้')}</label>`).join('')}
-        <button class="btn" data-act="saveDevices">บันทึกอุปกรณ์</button>` : '<div class="empty">กด “โหลดรายการ”</div>'}</div>`;
+    const devices = devicesCard(stepNo);
 
     const pf = ui.preflight;
     const pre = `<div class="card"><div class="card-title">${stepNo(4, pf && pf.every((c) => c.status === 'ok'))}<div class="t"><b>เช็กก่อนไลฟ์</b><span>ข้อที่ไม่ผ่านจะเตือน แต่ยังไลฟ์ได้</span></div><button class="btn sm ghost" data-act="preflight">ตรวจอีกครั้ง</button></div>
@@ -766,7 +865,37 @@
       case 'mute': if (connected()) act('mute', { input: v, muted: b.dataset.muted === '1' }); break;
       case 'safe': act('safe', { on: !S.live.safe.active }); break;
       case 'overlay': act('overlay', { key: v, on: b.dataset.on === '1' }); break;
-      case 'talkSlots': act('talkSlots', { n: Number(v) }); break;
+      case 'talkCount': act('talk', { count: Number(v) }); break;
+      case 'talkNames': act('talk', { names: !(S.live.layout?.names ?? true) }); break;
+      case 'camera': act('camera', { id: v }); break;
+      case 'screen': act('screen', { id: v }); break;
+      case 'monitor': {
+        const ch = S.live.audio.find((a) => a.name === v);
+        const on = ch?.monitorType && ch.monitorType !== 'OBS_MONITORING_TYPE_NONE';
+        if (ch) act('audioMonitoring', { input: v, monitorType: on ? 'OBS_MONITORING_TYPE_NONE' : 'OBS_MONITORING_TYPE_MONITOR_AND_OUTPUT' });
+        break;
+      }
+      case 'fxNoise': { const ch = S.live.audio.find((a) => a.name === v); if (ch?.fx) act('mixerFx', { input: v, noise: !ch.fx.noise }); break; }
+      case 'fxComp': act('mixerFx', { input: v, comp: b.dataset.mode }); break;
+      case 'mixHide': {
+        const ch = S.live.audio.find((a) => a.name === v);
+        if (ch && await act('mixerChannel', { input: v, alias: ch.alias || '', color: ch.color || '', hidden: !ch.hidden })) toast(ch.hidden ? 'แสดงช่องนี้แล้ว' : 'ซ่อนช่องนี้แล้ว · กดแสดงช่องที่ซ่อนได้ที่หัว Mixer');
+        break;
+      }
+      case 'showHidden': ui.showHidden = !ui.showHidden; break;
+      case 'devAdd': {
+        const kind = v;
+        const taken = new Set((kind === 'camera' ? S.station.devices.cameras : kind === 'screen' ? S.station.devices.screens : kind === 'mic' ? S.station.devices.mics : []).map((x) => x.device));
+        const free = (ui.devices?.[kind] || []).find((x) => !taken.has(x.id));
+        if (await act('deviceAdd', { kind, ...(free ? { device: free.id } : {}) })) toast('เพิ่มแล้ว · เปลี่ยนชื่อและเลือกอุปกรณ์ได้ทันที');
+        break;
+      }
+      case 'devDel': {
+        const list = b.dataset.kind === 'guest' ? S.show.guests : S.station.devices[{ camera: 'cameras', screen: 'screens', mic: 'mics' }[b.dataset.kind]];
+        const dev = list?.find((x) => x.id === v);
+        if (dev && confirm(`ลบ “${dev.name}”? จะหายจากทุก Scene ใน OBS`)) act('deviceRemove', { kind: b.dataset.kind, id: v });
+        break;
+      }
       case 'lt': {
         const active = S.live.lowerThird.speakerId === v && S.live.lowerThird.until > Date.now();
         act('lowerThird', { speakerId: active ? null : v });
@@ -827,13 +956,6 @@
         break;
       case 'loadDevices': loadDevices(); break;
       case 'reloadOverlays': if (await act('reloadOverlays')) toast('รีเฟรชกราฟิกใน OBS แล้ว'); break;
-      case 'saveDevices':
-        try {
-          const mics = [0, 1, 2].map((i) => $('devMic' + i).value);
-          await api('/api/devices', { method: 'POST', body: JSON.stringify({ camera: $('devCamera').value, screen: $('devScreen').value, mics }) });
-          toast('บันทึกแล้ว · กด “ติดตั้งใหม่ / ซ่อม Scene” เพื่อใช้อุปกรณ์ใหม่');
-        } catch (err) { toast(err.message, true); }
-        break;
       case 'preflight': loadPreflight(); break;
     }
     render();
@@ -855,7 +977,6 @@
       else timers[key] = setTimeout(enqueue, 500);
     };
     if (el.dataset.info) run(`info:${el.dataset.info}`, () => act('info', { patch: { [el.dataset.info]: value } }));
-    else if (el.dataset.guest != null) run(`guest:${el.dataset.guest}`, () => act('info', { patch: { guestUrl: { index: Number(el.dataset.guest), value } } }));
     else if (el.dataset.brand) run(`brand:${el.dataset.brand}`, () => act('brand', { patch: { socials: { [el.dataset.brand]: value } } }));
     else if (el.dataset.pname) run(`partner:${el.dataset.pname}`, () => act('partnerUpdate', { id: el.dataset.pname, name: value }));
     else if (el.hasAttribute('data-lts') && immediate) act('lowerThirdSeconds', { seconds: Number(el.value) });
@@ -870,6 +991,10 @@
     }
     if (el.dataset.volume) {
       queueMixerGain(el.dataset.volume, el.valueAsNumber);
+      return;
+    }
+    if (el.dataset.fxGain) {
+      el.closest('.mixer-fx').querySelector('[data-fx-gain-out]').textContent = `${el.valueAsNumber > 0 ? '+' : ''}${el.valueAsNumber} dB`;
       return;
     }
     if (el.form?.dataset.mixerSettings) el.form.dataset.dirty = '1';
@@ -939,10 +1064,18 @@
       queueMixerGain(el.dataset.volume || el.dataset.volumeNumber, el.valueAsNumber, true);
       return;
     }
-    if (el.dataset.monitoring) {
-      if (connected()) await act('audioMonitoring', { input: el.dataset.monitoring, monitorType: el.value });
+    const devKey = el.dataset.devName || el.dataset.devDevice;
+    if (devKey) {
+      const [kind, id] = devKey.split(':');
+      await act('deviceUpdate', { kind, id, ...(el.dataset.devName ? { name: el.value.trim() } : { device: el.value }) });
       return;
     }
+    if (el.dataset.devRes) { await act('deviceUpdate', { kind: 'camera', id: el.dataset.devRes, res: el.value }); return; }
+    if (el.dataset.devUrl) { await act('deviceUpdate', { kind: 'guest', id: el.dataset.devUrl, url: el.value.trim() }); return; }
+    if (el.dataset.talkSrc) { await act('talk', { box: { index: Number(el.dataset.talkSrc), src: el.value || null } }); return; }
+    if (el.dataset.talkSp) { await act('talk', { box: { index: Number(el.dataset.talkSp), speakerId: el.value || null } }); return; }
+    if (el.dataset.fxGain) { await act('mixerFx', { input: el.dataset.fxGain, gain: el.valueAsNumber }); return; }
+    if (el.dataset.fxSync) { await act('mixerFx', { input: el.dataset.fxSync, sync: el.valueAsNumber || 0 }); return; }
     if (el.id === 'waitingClipFile') {
       const files = [...el.files];
       el.value = '';
@@ -1096,6 +1229,23 @@
       if (id === monitorWipeId) wipePlaying = false;
     }
   }
+
+  // Device previews: one small frame per camera/screen every 2s while Settings is open.
+  const previewUrls = new Map();
+  setInterval(async () => {
+    if (!S || ui.tab !== 'settings' || document.hidden || !connected()) return;
+    for (const img of document.querySelectorAll('img[data-preview]')) {
+      const name = img.dataset.preview;
+      try {
+        const res = await fetch(`/api/source.jpg?name=${encodeURIComponent(name)}`, { headers: { 'x-ix-token': TOKEN } });
+        if (res.status !== 200) { img.removeAttribute('src'); continue; }
+        const url = URL.createObjectURL(await res.blob());
+        if (previewUrls.has(name)) URL.revokeObjectURL(previewUrls.get(name));
+        previewUrls.set(name, url);
+        img.src = url;
+      } catch {}
+    }
+  }, 2000);
 
   // countdown + lower-third labels tick locally
   setInterval(() => {

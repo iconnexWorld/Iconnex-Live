@@ -11,14 +11,14 @@
 
   // ---- geometry (keep in sync with server/scenes.js) ----
   const B = 8;
-  const TALK = { 1: { w: 1240, gap: 0 }, 2: { w: 860, gap: 40 }, 3: { w: 565, gap: 24 } };
   function talkFrames(n) {
-    const { w, gap } = TALK[n] || TALK[2];
+    if (n === 3) return [{ x: 80, y: 255, w: 1000, h: 562 }, { x: 1102, y: 255, w: 480, h: 270 }, { x: 1102, y: 547, w: 480, h: 270 }];
+    if (n === 4) return [0, 1, 2, 3].map((i) => ({ x: 80 + (i % 2) * 714, y: 136 + Math.floor(i / 2) * 412, w: 690, h: 388 }));
+    const one = n === 1;
+    const w = one ? 1240 : 860, gap = one ? 0 : 40, count = one ? 1 : 2;
     const h = (w * 9) / 16;
-    const total = w * n + gap * (n - 1);
-    const x0 = 80 + (1760 - total) / 2;
-    const y = 136 + (800 - h) / 2;
-    return Array.from({ length: n }, (_, i) => ({ x: x0 + i * (w + gap), y, w, h }));
+    const x0 = 80 + (1760 - (w * count + gap * (count - 1))) / 2;
+    return Array.from({ length: count }, (_, i) => ({ x: x0 + i * (w + gap), y: 136 + (800 - h) / 2, w, h }));
   }
   const PRES = { screen: { x: 40, y: 40, w: 1360, h: 765 }, camera: { x: 1440, y: 120, w: 440, h: 550 } };
   const BAR_H = 76, TICK_H = 52;
@@ -42,6 +42,14 @@
   const logoHtml = (p, cls = '', attrs = '') =>
     p.logo ? `<div class="plogo ${cls}"${attrs}><img src="/media/partners/${esc(p.logo)}" alt="${esc(p.name)}"></div>` : `<div class="plogo text ${cls}"${attrs}>${esc(p.name)}</div>`;
   const tickerItems = () => String(S.show.info.ticker || '').split('|').map((x) => x.trim()).filter(Boolean);
+  // Talk boxes and the active camera, resolved by the server (server/devices.js).
+  const talkBoxes = () => S.live.layout?.talk || [];
+  const talkCount = () => talkBoxes().length || 1;
+  // Count 2 fills the width; 1, 3 and 4 leave a right column for the QR and Partner card.
+  const talkColumn = () => talkCount() !== 2;
+  const camDown = (id) => !!id && (S.live.down || []).includes(id);
+  const downHtml = (big) => `<div class="cam-down ${big ? 'big' : ''}"><img src="${MARK_W}" alt=""></div>`;
+  const platedSpeakers = () => (S.live.layout?.names === false ? [] : talkBoxes().map((b) => b.speakerId).filter(Boolean));
   const activeSpeaker = () => {
     const lt = S.live.lowerThird;
     if (!lt.speakerId || lt.until < Date.now()) return null;
@@ -144,14 +152,14 @@
   R.lowerThird = [() => {
     const sp = activeSpeaker();
     // Talk: speakers who have a frame get their name plate highlighted instead.
-    if (sp && SCENE === 'talk' && S.show.speakers.indexOf(sp) < S.show.talkSlots) return null;
+    if (sp && SCENE === 'talk' && platedSpeakers().includes(sp.id)) return null;
     return sp ? { id: sp.id, name: sp.name, role: sp.role } : null;
   }, (d) => d ? `<div class="abs lt dock-follow ${d.role ? '' : 'solo'}" style="bottom:calc(var(--dock) + 40px)"><div class="lt-clip"><div class="lt-mark"><img src="${MARK_W}" alt=""></div><div class="lt-text"><div class="lt-name"><span>${esc(d.name)}</span></div>${d.role ? `<div class="lt-role"><span>${esc(d.role)}</span></div>` : ''}</div></div></div>` : ''];
 
   // Partner as a corner card (bar mode lives in the dock below).
   R.partners = [() => {
     if (!cardShown()) return null;
-    return { list: pmini(), slots: SCENE === 'talk' ? S.show.talkSlots : 0 };
+    return { list: pmini(), slots: SCENE === 'talk' ? (talkColumn() ? 1 : 2) : 0 };
   }, (d) => (d ? partnerCard(d.list, d.slots) : '')];
 
   // ---- bottom dock: one box holding the ticker row above the partner row ----
@@ -225,24 +233,34 @@
     if (SCENE === 'presentation') pos = 'left:1440px;top:780px;width:440px';
     if (SCENE === 'talk') {
       cls = 'compact';
-      if (S.show.talkSlots === 1) { pos = 'right:40px;top:420px;width:280px'; cls += ' stack'; }
+      if (talkColumn()) { pos = 'right:40px;top:420px;width:280px'; cls += ' stack'; }
       else pos = `right:${card ? 448 : 48}px;bottom:calc(var(--dock) + ${card ? 24 : 14}px)`;
     }
     return { url: S.show.info.promoUrl, cap: S.show.info.promoCaption, pos, cls };
   }, (d) => d ? `<div class="abs promo-wrap dock-follow" style="${d.pos}"><div class="promo ${d.cls} upd a-pop ${IN(350, 'pop')}"><img src="${qrUrl(d.url)}" alt=""><div class="cap"><small>SCAN ME</small>${esc(d.cap || 'สแกนเพื่อดูรายละเอียด')}</div></div></div>` : ''];
 
   // Talk background + frames (frames match video holes, so they never move)
-  R.talkStage = [() => ({ n: S.show.talkSlots, speakers: S.show.speakers.slice(0, 3).map((s) => ({ id: s.id, name: s.name, role: s.role })), guests: S.show.info.guestUrls }), (d) => {
-    const frames = talkFrames(d.n);
+  R.talkStage = [() => ({
+    boxes: talkBoxes().map((b) => ({ kind: b.kind, waiting: b.waiting, down: b.kind === 'camera' && camDown(b.id), sp: b.speakerId })),
+    names: S.live.layout?.names !== false,
+    speakers: S.show.speakers.map((s) => ({ id: s.id, name: s.name, role: s.role }))
+  }), (d) => {
+    const frames = talkFrames(d.boxes.length || 1);
     const holes = frames.map(innerOf);
     const plates = frames.map((f, i) => {
-      const sp = d.speakers[i];
-      const waiting = i > 0 && !d.guests[i - 1] ? `<div class="waiting"><span class="dots"><i></i><i></i><i></i></span>รอแขกเชื่อมต่อ</div>` : '';
-      const plate = sp ? `<div data-sp="${esc(sp.id)}" class="plate upd a-left ${IN(250 + i * 120, 'left')}"><div class="n">${esc(sp.name)}</div>${sp.role ? `<div class="r">${esc(sp.role)}</div>` : ''}</div>` : '';
-      return `<div class="abs frame" style="left:${f.x}px;top:${f.y}px;width:${f.w}px;height:${f.h}px">${waiting}${plate}</div>`;
+      const box = d.boxes[i] || {};
+      const sp = d.names && box.sp ? d.speakers.find((x) => x.id === box.sp) : null;
+      const fill = box.down ? downHtml(i === 0 && frames.length === 1)
+        : box.waiting ? `<div class="waiting"><span class="dots"><i></i><i></i><i></i></span>รอแขกเชื่อมต่อ</div>` : '';
+      const small = frames.length >= 3 && i > 0 || frames.length === 4;
+      const plate = sp ? `<div data-sp="${esc(sp.id)}" class="plate ${small ? 'sm' : ''} upd a-left ${IN(250 + i * 120, 'left')}"><div class="n">${esc(sp.name)}</div>${sp.role ? `<div class="r">${esc(sp.role)}</div>` : ''}</div>` : '';
+      return `<div class="abs frame" style="left:${f.x}px;top:${f.y}px;width:${f.w}px;height:${f.h}px">${fill}${plate}</div>`;
     }).join('');
     return maskSvg(holes, '#EEF2F8', true) + plates;
   }];
+
+  // Main: the camera's picture is gone → brand colour and logo instead of a black screen.
+  R.mainDown = [() => camDown(S.live.layout?.camera?.id), (down) => down ? `<div class="abs main-down upd a-fade in">${downHtml(true)}</div>` : ''];
 
   R.header = [() => ({ topic: S.show.info.topic }), (d) => `<div class="abs header">
       <div class="logo-pill ${IN(0, 'drop')}"><img class="mark" src="${MARK_W}" alt=""><img class="word" src="${WORD_W}" alt=""></div>
@@ -251,10 +269,10 @@
   // Own region (not inside the header) so turning it on/off animates in and out.
   R.talkBadge = [() => S.show.overlays.badge, (on) => on ? `<div class="abs badge flat talk-badge upd a-drop ${IN(200, 'drop')}"><div class="live"><i class="dot"></i>LIVE</div><div class="sep"></div><div class="clock" data-clock>${clockText()}</div></div>` : ''];
 
-  R.presStage = [() => 1, () => {
+  R.presStage = [() => camDown(S.live.layout?.camera?.id), (down) => {
     const holes = [innerOf(PRES.screen), innerOf(PRES.camera)];
-    const fr = (f) => `<div class="abs frame sm" style="left:${f.x}px;top:${f.y}px;width:${f.w}px;height:${f.h}px"></div>`;
-    return maskSvg(holes, '#EEF2F8', false) + fr(PRES.screen) + fr(PRES.camera);
+    const fr = (f, inside = '') => `<div class="abs frame sm" style="left:${f.x}px;top:${f.y}px;width:${f.w}px;height:${f.h}px">${inside}</div>`;
+    return maskSvg(holes, '#EEF2F8', false) + fr(PRES.screen) + fr(PRES.camera, down ? downHtml(false) : '');
   }];
 
   R.presBadge = [() => S.show.overlays.badge, (on) => on ? `<span class="abs live-chip pres-chip upd a-drop ${IN(120, 'drop')}"><i></i>LIVE</span>` : ''];
@@ -399,7 +417,7 @@
   }];
 
   const LAYOUT = {
-    main: ['logo', 'badge', 'dock', 'partners', 'promo', 'lowerThird'],
+    main: ['mainDown', 'logo', 'badge', 'dock', 'partners', 'promo', 'lowerThird'],
     talk: ['talkStage', 'header', 'talkBadge', 'dock', 'partners', 'promo', 'lowerThird'],
     // Presentation already names the speaker in its side column, so no lower third here.
     presentation: ['presStage', 'presSide', 'presBadge', 'presSub', 'dock', 'promo'],
@@ -423,7 +441,7 @@
     for (const p of document.querySelectorAll('.plate[data-sp]')) p.classList.toggle('speaking', p.dataset.sp === id);
     // Talk with one big frame: a lower third for someone without a frame sits over the
     // video, so the frame's own name plate steps aside while it shows.
-    const over = SCENE === 'talk' && S.show.talkSlots === 1 && sp && S.show.speakers.indexOf(sp) >= 1;
+    const over = SCENE === 'talk' && talkCount() === 1 && sp && !platedSpeakers().includes(sp.id);
     stage.classList.toggle('lt-over', !!over);
   }
 
