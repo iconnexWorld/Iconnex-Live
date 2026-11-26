@@ -345,11 +345,13 @@ export class Live {
     if (++this.pollTick % 2 === 0) await this.probeCameras().catch(() => {});
   }
 
-  /** A used camera whose picture is fully transparent (or that OBS cannot capture) counts as down. */
+  /** A used camera whose picture is fully transparent (or that OBS cannot capture) counts as down.
+   *  Only cameras with a device chosen: "no camera picked yet" is setup, not a lost camera. */
   async probeCameras() {
     if (!this.state.installed) return this.state.down.length && this.set({ down: [] });
     const layout = this.layout();
-    const used = new Map([layout.camera, ...layout.talk.filter((b) => b.kind === 'camera')].filter(Boolean).map((c) => [c.id, c.obs]));
+    const picked = new Set(this.store.station.devices.cameras.filter((c) => c.device).map((c) => c.id));
+    const used = new Map([layout.camera, ...layout.talk.filter((b) => b.kind === 'camera')].filter((c) => c && picked.has(c.id)).map((c) => [c.id, c.obs]));
     const down = [];
     for (const [id, obs] of used) {
       const ok = await this.obs.call('GetSourceScreenshot', { sourceName: obs, imageFormat: 'png', imageWidth: 16, imageHeight: 9 })
