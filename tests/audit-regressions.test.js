@@ -1,0 +1,80 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { Installer } from '../server/installer.js';
+import { Live } from '../server/live.js';
+import { ObsClient } from '../server/obs.js';
+import { COLLECTION, SCENES } from '../server/scenes.js';
+
+test('an OBS endpoint change immediately rejects requests from the old connection', async (t) => {
+  const sockets = [];
+  t.mock.method(globalThis, 'WebSocket', function (url) {
+    const socket = { url, sent: [], send(data) { this.sent.push(JSON.parse(data)); }, close() {} };
+    sockets.push(socket);
+    return socket;
+  });
+  const obs = new ObsClient();
+  t.after(() => obs.stop());
+  obs.connect({ host: 'localhost' });
+  sockets[0].onmessage({ data: JSON.stringify({ op: 2, d: {} }) });
+  const { requestId } = sockets[0].sent[0].d;
+  sockets[0].onmessage({ data: JSON.stringify({ op: 7, d: { requestId, requestStatus: { result: true } } }) });
+  await Promise.resolve();
+  const old = assert.rejects(obs.call('GetSceneList', {}, 100), /disconnect/i);
+  obs.connect({ host: '::1' });
+  const blocked = assert.rejects(obs.call('GetSceneList', {}, 100), /ยังไม่ได้เชื่อมต่อ/);
+  await Promise.all([old, blocked]);
+  assert.equal(sockets[1].url, 'ws://[::1]:4455');
+  assert.equal(sockets[1].sent.length, 0);
+  assert.equal(obs.status.connected, false);
+});
+
+test('scene repair rejects an active output before changing anything in OBS', async () => {
+  const requests = [];
+  const installer = new Installer({ async call(type) {
+    requests.push(type);
+    return { outputActive: type === 'GetStreamStatus', currentSceneCollectionName: 'Other', sceneCollections: ['Other'] };
+  } });
+  await assert.rejects(installer.install({}), /ไลฟ์|ออกอากาศ/);
+  assert.ok(requests.every((type) => type.startsWith('Get')));
+});
+
+test('repair leaves a custom Program scene in place and supports a disabled microphone list', async () => {
+  const calls = [];
+  const program = 'Custom empty scene';
+  const obs = { async call(type) {
+    calls.push(type);
+    if (type === 'GetSceneCollectionList') return { currentSceneCollectionName: COLLECTION, sceneCollections: [COLLECTION] };
+    if (type === 'GetSceneList') return { currentProgramSceneName: program, scenes: [...SCENES.map((s) => ({ sceneName: s.obs })), { sceneName: program }] };
+    if (type === 'GetSceneItemList') return { sceneItems: [] };
+    return { outputActive: false };
+  } };
+  const installer = new Installer(obs);
+  installer.kind = async (type) => { assert.notEqual(type, 'audioIn'); return type; };
+  installer.inputNames = async () => new Map();
+  installer.ensureInput = async (_, __, ___, names) => Object.fromEntries(names.map((name) => [name, 1]));
+  for (const method of ['place', 'fillCrop', 'applyTalkLayout', 'ensureOverlay', 'ensureTransition']) installer[method] = async () => {};
+  await installer.install({ devices: { mics: [] }, guestUrls: [], talkSlots: 1, overlayUrl: () => 'http://localhost/overlay/' });
+  assert.ok(!calls.includes('RemoveScene'));
+  assert.ok(!calls.includes('SetCurrentProgramScene'));
+});
+
+test('invalid countdown input keeps the saved duration and the live countdown intact', async () => {
+  const live = Object.assign(Object.create(Live.prototype), {
+    store: { show: { countdownMinutes: 5 } }, state: { countdown: { endsAt: null } },
+    hub: { changed() {} }, showSaved() {}
+  });
+  await assert.rejects(live.action({ type: 'countdown', minutes: 'n/a', run: true }), /เวลา|นาที/);
+  assert.equal(live.store.show.countdownMinutes, 5);
+  assert.deepEqual(live.state.countdown, { endsAt: null });
+});
+
+test('changing the two guest links independently preserves both simultaneous updates', async () => {
+  const live = Object.assign(Object.create(Live.prototype), {
+    store: { show: { info: { guestUrls: ['', ''] } } }, state: {}, async applyGuestUrls() {}, showSaved() {}
+  });
+  await Promise.all([
+    live.action({ type: 'info', patch: { guestUrl: { index: 0, value: 'https://example.com/guest-a' } } }),
+    live.action({ type: 'info', patch: { guestUrl: { index: 1, value: 'https://example.com/guest-b' } } })
+  ]);
+  assert.deepEqual(live.store.show.info.guestUrls, ['https://example.com/guest-a', 'https://example.com/guest-b']);
+});

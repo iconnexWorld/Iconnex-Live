@@ -1,0 +1,36 @@
+/* ---------- Logo Wipe (scene=transition) ----------
+   White leads in and trails out; blue covers 420–720ms.
+   The server starts the scene change at 450ms under that cover. */
+.ix-wipe { position: absolute; inset: 0; pointer-events: none; visibility: hidden; }
+.ix-wipe.play { visibility: visible; }
+.ix-wipe .w1, .ix-wipe .w2 { position: absolute; inset: 0; transform: translateX(-105%); }
+.ix-wipe .w1 { background: #fff; }
+.ix-wipe .w2 { background: var(--blue); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2.78%; }
+.ix-wipe .w2 .mark { width: 11.46%; aspect-ratio: 1; }
+.ix-wipe .w2 .word { width: 18.75%; aspect-ratio: 9; }
+.ix-wipe.play .w1 { animation: ix-wipe-w1 1000ms both; }
+.ix-wipe.play .w2 { animation: ix-wipe-w2 1000ms both; }
+.ix-wipe.play .mark { animation: ix-wipe-mark 1000ms both; }
+.ix-wipe.play .word { animation: ix-wipe-word 1000ms both; }
+@keyframes ix-wipe-w1 {
+  0% { transform: translateX(-105%); animation-timing-function: cubic-bezier(.6,0,.3,1); }
+  36% { transform: translateX(0); }
+  77% { transform: translateX(0); animation-timing-function: cubic-bezier(.6,0,.3,1); }
+  100% { transform: translateX(105%); }
+}
+@keyframes ix-wipe-w2 {
+  0%, 4% { transform: translateX(-105%); animation-timing-function: cubic-bezier(.6,0,.3,1); }
+  42% { transform: translateX(0); }
+  72% { transform: translateX(0); animation-timing-function: cubic-bezier(.6,0,.3,1); }
+  96%, 100% { transform: translateX(105%); }
+}
+@keyframes ix-wipe-mark {
+  0%, 22% { transform: rotate(-60deg) scale(.7); opacity: 0; }
+  46% { transform: none; opacity: 1; animation-timing-function: ease-in; }
+  100% { transform: rotate(20deg) scale(1.05); opacity: 1; }
+}
+@keyframes ix-wipe-word {
+  0%, 30% { transform: translateY(16px); opacity: 0; }
+  50% { transform: none; opacity: 1; }
+  100% { transform: none; opacity: 1; }
+}

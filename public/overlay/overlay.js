@@ -1,0 +1,685 @@
+// Overlay renderer for one scene (?scene=main|talk|presentation|starting|brb|ending|waiting|transition).
+// Each region re-renders only when its own data changes, so marquees keep running.
+// Motion: the whole scene plays an entrance when it goes on air; regions animate
+// in when their data appears and out (≈450ms) when it disappears.
+(() => {
+  const qs = new URLSearchParams(location.search);
+  const SCENE = qs.get('scene') || 'main';
+  const KEY = qs.get('k') || '';
+  const stage = document.getElementById('stage');
+  document.body.dataset.scene = SCENE;
+
+  // ---- geometry (keep in sync with server/scenes.js) ----
+  const B = 8;
+  const TALK = { 1: { w: 1240, gap: 0 }, 2: { w: 860, gap: 40 }, 3: { w: 565, gap: 24 } };
+  function talkFrames(n) {
+    const { w, gap } = TALK[n] || TALK[2];
+    const h = (w * 9) / 16;
+    const total = w * n + gap * (n - 1);
+    const x0 = 80 + (1760 - total) / 2;
+    const y = 136 + (800 - h) / 2;
+    return Array.from({ length: n }, (_, i) => ({ x: x0 + i * (w + gap), y, w, h }));
+  }
+  const PRES = { screen: { x: 40, y: 40, w: 1360, h: 765 }, camera: { x: 1440, y: 120, w: 440, h: 550 } };
+  const BAR_H = 76, TICK_H = 52;
+  const SLIDE_MS = 6000;
+
+  // ---- helpers ----
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const MARK_W = '/brand/mark-white.png', MARK_B = '/brand/mark-blue.png';
+  const WORD_W = '/brand/wordmark-white.png', WORD_B = '/brand/wordmark-blue.png';
+  const qrUrl = (text) => `/qr.svg?k=${encodeURIComponent(KEY)}&text=${encodeURIComponent(text)}`;
+  const pad = (n) => String(n).padStart(2, '0');
+  /** entrance attrs: class "in a-xxx" + stagger delay */
+  const IN = (d = 0, a = '') => `in ${a ? 'a-' + a : ''}" style="--d:${d}ms`;
+
+  let S = null; // latest state
+
+  const partnersOn = () => (S.show.partners || []).filter((p) => p.on);
+  const ordered = (list) => list.filter((p) => p.tier === 'main').concat(list.filter((p) => p.tier !== 'main'));
+  const pmini = () => partnersOn().map((p) => ({ name: p.name, logo: p.logo, tier: p.tier }));
+  const logoImg = (p) => p.logo ? `<img src="/media/partners/${esc(p.logo)}" alt="${esc(p.name)}">` : `<div class="text">${esc(p.name)}</div>`;
+  const logoHtml = (p, cls = '', attrs = '') =>
+    p.logo ? `<div class="plogo ${cls}"${attrs}><img src="/media/partners/${esc(p.logo)}" alt="${esc(p.name)}"></div>` : `<div class="plogo text ${cls}"${attrs}>${esc(p.name)}</div>`;
+  const tickerItems = () => String(S.show.info.ticker || '').split('|').map((x) => x.trim()).filter(Boolean);
+  const activeSpeaker = () => {
+    const lt = S.live.lowerThird;
+    if (!lt.speakerId || lt.until < Date.now()) return null;
+    return S.show.speakers.find((s) => s.id === lt.speakerId) || null;
+  };
+
+  // ---- countdown ----
+  function cdState() {
+    const end = S.live.countdown.endsAt;
+    if (!end) return 'idle';
+    return end > Date.now() ? 'run' : 'done';
+  }
+  function cdLeft() {
+    const end = S.live.countdown.endsAt;
+    return end ? Math.max(0, Math.round((end - Date.now()) / 1000)) : S.show.countdownMinutes * 60;
+  }
+  const cdText = (left) => `${pad(Math.floor(left / 60))}:${pad(left % 60)}`;
+  const digits = (text) => [...text].map((c) => `<span class="dg"><i>${c}</i></span>`).join('');
+  function waitMessage(kind, phase) {
+    if (phase === 'done') return kind === 'starting' ? 'กำลังจะเริ่มรายการ' : 'กำลังกลับเข้าสู่รายการ';
+    return kind === 'starting' ? 'เริ่มในอีกสักครู่' : 'กลับมาในอีกสักครู่';
+  }
+  function countBlock(kind) {
+    const phase = cdState();
+    const running = phase === 'run';
+    const lbl = kind === 'starting' ? 'นาทีก่อน<br>เริ่มไลฟ์' : 'กลับมาใน';
+    return `<div class="countdown-switch" data-count-state="${running ? 'run' : 'wait'}">
+      <div class="countdown-running" aria-hidden="${!running}"><div class="count"><div class="num" data-countdown>${digits(cdText(cdLeft()))}</div><div class="lbl">${lbl}</div></div><div class="cbar"><i data-cbar></i></div></div>
+      <div class="countdown-waiting" aria-hidden="${running}"><div class="count"><div class="wait"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span data-wait-message>${waitMessage(kind, phase)}</span></div></div></div>
+    </div>`;
+  }
+  function syncCountdown() {
+    const block = stage.querySelector('[data-count-state]');
+    if (!block) return;
+    const phase = cdState();
+    if (phase !== 'idle') tickCountdown(phase === 'run');
+    const waiting = block.querySelector('[data-wait-message]');
+    const message = waitMessage(SCENE, phase);
+    if (waiting.textContent !== message) waiting.textContent = message;
+    const mode = phase === 'run' ? 'run' : 'wait';
+    if (block.dataset.countState === mode) return;
+    block.dataset.countState = mode;
+    block.querySelector('.countdown-running').setAttribute('aria-hidden', mode !== 'run');
+    block.querySelector('.countdown-waiting').setAttribute('aria-hidden', mode === 'run');
+  }
+  function tickCountdown(animate = true) {
+    const left = cdLeft();
+    const text = cdText(left);
+    for (const el of document.querySelectorAll('[data-countdown]')) {
+      const cells = el.querySelectorAll('.dg i');
+      [...text].forEach((c, i) => {
+        const cell = cells[i];
+        if (cell && cell.textContent !== c) {
+          cell.textContent = c;
+          cell.classList.remove('roll');
+          if (animate) {
+            void cell.offsetWidth;
+            cell.classList.add('roll');
+          }
+        }
+      });
+    }
+    const total = Math.max(1, S.show.countdownMinutes * 60);
+    for (const el of document.querySelectorAll('[data-cbar]')) el.style.transform = `scaleX(${Math.min(1, left / total)})`;
+  }
+
+  function clockText() {
+    const d = new Date();
+    return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+
+  // An SVG that paints `fill` everywhere except rounded holes (where OBS video shows through).
+  function maskSvg(holes, fill, watermark) {
+    const rects = holes.map((h) => `<rect x="${h.x}" y="${h.y}" width="${h.w}" height="${h.h}" rx="10" fill="#000"/>`).join('');
+    const wm = watermark ? `<image href="${MARK_B}" x="1180" y="380" width="1000" height="1000" opacity=".06"/>` : '';
+    return `<svg class="abs bg-mask" width="1920" height="1080" viewBox="0 0 1920 1080" aria-hidden="true">
+      <defs><mask id="holes"><rect width="1920" height="1080" fill="#fff"/>${rects}</mask></defs>
+      <g mask="url(#holes)"><rect width="1920" height="1080" fill="${fill}"/>${wm}</g></svg>`;
+  }
+  const innerOf = (f) => ({ x: f.x + B, y: f.y + B, w: f.w - 2 * B, h: f.h - 2 * B });
+
+  // ---- regions ----
+  // Each: [selector(state) -> any JSON-able, render(data) -> html]
+  const R = {};
+
+  R.logo = [() => S.show.overlays.logo, (on) => on ? `<div class="abs logo-pill upd a-drop ${IN(0, 'drop')}"><img class="mark" src="${MARK_W}" alt=""><img class="word" src="${WORD_W}" alt="${esc(S.show.brand.name)}"></div>` : ''];
+
+  R.badge = [() => S.show.overlays.badge, (on) => on ? `<div class="abs badge upd a-drop ${IN(80, 'drop')}"><div class="live"><i class="dot"></i>LIVE</div><div class="sep"></div><div class="clock" data-clock>${clockText()}</div></div>` : ''];
+
+  // Presentation's right column is full (camera, name, QR), so Partner always shows as the bar there.
+  const pMode = () => (SCENE === 'presentation' ? 'bar' : S.show.partnerMode);
+  const cardShown = () => !!(S.show.overlays.partner && partnersOn().length && pMode() === 'card');
+  const bottomStack = () => {
+    // offsets (px from bottom) used by lower third / promo depending on bars shown
+    const bar = S.show.overlays.partner && partnersOn().length > 0 && pMode() === 'bar';
+    const tick = S.show.overlays.ticker && tickerItems().length > 0;
+    return { bar, tick, base: (bar ? BAR_H : 0) + (tick ? TICK_H : 0) };
+  };
+
+  R.lowerThird = [() => {
+    const sp = activeSpeaker();
+    // Talk: speakers who have a frame get their name plate highlighted instead.
+    if (sp && SCENE === 'talk' && S.show.speakers.indexOf(sp) < S.show.talkSlots) return null;
+    return sp ? { id: sp.id, name: sp.name, role: sp.role } : null;
+  }, (d) => d ? `<div class="abs lt dock-follow ${d.role ? '' : 'solo'}" style="bottom:calc(var(--dock) + 40px)"><div class="lt-clip"><div class="lt-mark"><img src="${MARK_W}" alt=""></div><div class="lt-text"><div class="lt-name"><span>${esc(d.name)}</span></div>${d.role ? `<div class="lt-role"><span>${esc(d.role)}</span></div>` : ''}</div></div></div>` : ''];
+
+  // Partner as a corner card (bar mode lives in the dock below).
+  R.partners = [() => {
+    if (!cardShown()) return null;
+    return { list: pmini(), slots: SCENE === 'talk' ? S.show.talkSlots : 0 };
+  }, (d) => (d ? partnerCard(d.list, d.slots) : '')];
+
+  // ---- bottom dock: one box holding the ticker row above the partner row ----
+  // Each row is a slot whose height animates 0 ↔ full, so the rows can never drift
+  // apart or overlap: the partner row growing pushes the ticker up in the same frame.
+  const DOCK = {
+    t: {
+      data: () => (S.show.overlays.ticker && tickerItems().length ? { items: tickerItems() } : null),
+      html: (d) => `<div class="dock-row ticker" data-ticker>
+        <div class="label"><i></i><b>อัปเดต</b>${d.items.length > 1 ? `<span class="n" data-tn>1/${d.items.length}</span>` : ''}</div>
+        <div class="viewport">${d.items.map((t, i) => `<div class="msg ${i ? '' : 'cur'}"><span>${esc(t)}</span></div>`).join('')}</div></div>`
+    },
+    p: {
+      data: () => (S.show.overlays.partner && partnersOn().length && pMode() === 'bar' ? { list: pmini(), speed: S.show.partnerSpeed, lined: SCENE !== 'main' } : null),
+      html: (d) => {
+        // Fixed 200px slots (+ margins ≈ 265px each): repeat until one copy is wider than
+        // the 1688px viewport, so the loop never shows an empty gap.
+        let items = d.list.slice();
+        while (items.length * 265 < 1900) items = items.concat(d.list);
+        const html = items.map((p) => logoHtml(p) + '<i class="div"></i>').join('');
+        const dur = Math.max(20, items.length * (d.speed / 8));
+        return `<div class="dock-row pbar ${d.lined ? 'lined' : ''}"><div class="label"><b>OUR PARTNERS</b><span>พันธมิตรของเรา</span></div>
+          <div class="viewport"><div class="track" style="--dur:${dur}s">${html}${html}</div></div></div>`;
+      }
+    }
+  };
+  R.dock = [() => 1, () => `<div class="abs dock in a-bar" style="--d:100ms"><div class="slot t" data-slot="t"></div><div class="slot p" data-slot="p"></div></div>`];
+  const dockState = { t: { key: undefined, timer: null }, p: { key: undefined, timer: null } };
+  function updateDock(force) {
+    for (const k of ['t', 'p']) {
+      const slot = stage.querySelector(`[data-slot="${k}"]`);
+      if (!slot) return;
+      const d = DOCK[k].data();
+      const key = JSON.stringify(d);
+      const st = dockState[k];
+      if (key === st.key && !force) continue;
+      st.key = key;
+      clearTimeout(st.timer);
+      if (d) {
+        slot.innerHTML = DOCK[k].html(d);
+        slot.classList.add('on');
+        if (k === 't') startTicker();
+      } else {
+        if (k === 't') tickGen++;
+        slot.classList.remove('on');
+        st.timer = setTimeout(() => { if (!slot.classList.contains('on')) slot.innerHTML = ''; }, 600);
+      }
+    }
+  }
+
+  function slidesHtml(list) {
+    return list.map((p, i) => `<div class="slide ${i ? '' : 'cur'}" data-slide="${i}">${logoImg(p)}</div>`).join('');
+  }
+  // Card spot: bottom-right above the dock. Talk uses a smaller card so it clears the
+  // frames; with one big frame it sits in the right column under the QR.
+  function partnerCard(list, slots) {
+    const o = ordered(list);
+    const pos = slots === 1 ? 'right:40px;top:680px;bottom:auto;width:280px' : 'right:48px;bottom:calc(var(--dock) + 24px)';
+    return `<div class="abs pcard dock-follow ${slots ? 'compact' : ''} upd a-rise in" style="${pos};--d:200ms" data-rotate="${o.length}" data-heads="${esc(JSON.stringify(o.map((p) => (p.tier === 'main' ? 'MAIN PARTNER' : 'OUR PARTNERS'))))}">
+      <div class="head"><em data-head style="font-style:normal">${o[0].tier === 'main' ? 'MAIN PARTNER' : 'OUR PARTNERS'}</em><span data-count>1 / ${o.length}</span></div>
+      <div class="slides">${slidesHtml(o)}</div>${o.length > 1 ? '<div class="prog"><i class="run"></i></div>' : ''}</div>`;
+  }
+
+  R.promo = [() => {
+    if (!S.show.overlays.qr || !S.show.info.promoUrl) return null;
+    const card = cardShown();
+    // Main: above the Partner card when it shows. Presentation: right column under the name.
+    // Talk: compact, in the gap under the frames (left of the card), or beside one big frame.
+    let pos = `right:48px;bottom:calc(var(--dock) + ${card ? 268 : 40}px)`;
+    let cls = '';
+    if (SCENE === 'presentation') pos = 'left:1440px;top:780px;width:440px';
+    if (SCENE === 'talk') {
+      cls = 'compact';
+      if (S.show.talkSlots === 1) { pos = 'right:40px;top:420px;width:280px'; cls += ' stack'; }
+      else pos = `right:${card ? 448 : 48}px;bottom:calc(var(--dock) + ${card ? 24 : 14}px)`;
+    }
+    return { url: S.show.info.promoUrl, cap: S.show.info.promoCaption, pos, cls };
+  }, (d) => d ? `<div class="abs promo-wrap dock-follow" style="${d.pos}"><div class="promo ${d.cls} upd a-pop ${IN(350, 'pop')}"><img src="${qrUrl(d.url)}" alt=""><div class="cap"><small>SCAN ME</small>${esc(d.cap || 'สแกนเพื่อดูรายละเอียด')}</div></div></div>` : ''];
+
+  // Talk background + frames (frames match video holes, so they never move)
+  R.talkStage = [() => ({ n: S.show.talkSlots, speakers: S.show.speakers.slice(0, 3).map((s) => ({ id: s.id, name: s.name, role: s.role })), guests: S.show.info.guestUrls }), (d) => {
+    const frames = talkFrames(d.n);
+    const holes = frames.map(innerOf);
+    const plates = frames.map((f, i) => {
+      const sp = d.speakers[i];
+      const waiting = i > 0 && !d.guests[i - 1] ? `<div class="waiting"><span class="dots"><i></i><i></i><i></i></span>รอแขกเชื่อมต่อ</div>` : '';
+      const plate = sp ? `<div data-sp="${esc(sp.id)}" class="plate upd a-left ${IN(250 + i * 120, 'left')}"><div class="n">${esc(sp.name)}</div>${sp.role ? `<div class="r">${esc(sp.role)}</div>` : ''}</div>` : '';
+      return `<div class="abs frame" style="left:${f.x}px;top:${f.y}px;width:${f.w}px;height:${f.h}px">${waiting}${plate}</div>`;
+    }).join('');
+    return maskSvg(holes, '#EEF2F8', true) + plates;
+  }];
+
+  R.header = [() => ({ topic: S.show.info.topic }), (d) => `<div class="abs header">
+      <div class="logo-pill ${IN(0, 'drop')}"><img class="mark" src="${MARK_W}" alt=""><img class="word" src="${WORD_W}" alt=""></div>
+      <div class="topic upd a-rise ${IN(120)}">${d.topic ? `<span>${esc(d.topic)}</span>` : ''}</div>
+    </div>`];
+  // Own region (not inside the header) so turning it on/off animates in and out.
+  R.talkBadge = [() => S.show.overlays.badge, (on) => on ? `<div class="abs badge flat talk-badge upd a-drop ${IN(200, 'drop')}"><div class="live"><i class="dot"></i>LIVE</div><div class="sep"></div><div class="clock" data-clock>${clockText()}</div></div>` : ''];
+
+  R.presStage = [() => 1, () => {
+    const holes = [innerOf(PRES.screen), innerOf(PRES.camera)];
+    const fr = (f) => `<div class="abs frame sm" style="left:${f.x}px;top:${f.y}px;width:${f.w}px;height:${f.h}px"></div>`;
+    return maskSvg(holes, '#EEF2F8', false) + fr(PRES.screen) + fr(PRES.camera);
+  }];
+
+  R.presBadge = [() => S.show.overlays.badge, (on) => on ? `<span class="abs live-chip pres-chip upd a-drop ${IN(120, 'drop')}"><i></i>LIVE</span>` : ''];
+
+  R.presSide = [() => ({ sp: S.show.speakers[0] || null, topic: S.show.overlays.qr && S.show.info.promoUrl ? '' : S.show.info.topic }), (d) => `
+    <div class="abs pres-side ${IN(0, 'drop')}"><div class="logo-pill"><img class="mark" src="${MARK_W}" alt=""><img class="word" src="${WORD_W}" alt=""></div></div>
+    <div class="abs pres-info">${d.sp ? `<div class="n upd ${IN(150)}">${esc(d.sp.name)}</div><div class="r upd ${IN(220)}">${esc(d.sp.role)}</div>` : ''}
+      ${d.topic ? `<hr class="in a-line" style="--d:300ms"><div class="k ${IN(360)}">TOPIC</div><div class="t ${IN(420)}">${esc(d.topic)}</div>` : ''}</div>`];
+
+  R.presSub = [() => S.show.info.subtopic || '', (sub) => sub ? `<div class="abs pres-sub"><b class="${IN(200, 'pop')}">หัวข้อย่อย</b><span class="upd a-left ${IN(280, 'left')}">${esc(sub)}</span></div>` : ''];
+
+  // Starting Soon
+  R.startingBg = [() => 1, () => `
+    <div class="abs full blue"></div>
+    <img class="abs motif" src="${MARK_W}" alt="" style="right:-420px;top:-200px;width:1300px;height:1300px">`];
+
+  R.startingBody = [() => ({ topic: S.show.info.topic || `ไลฟ์สดจาก ${S.show.brand.name}`, tagline: S.show.brand.tagline }), (d) => `
+    <div class="abs brand-row on-blue ${IN(0, 'drop')}"><img class="mark" src="${MARK_W}" alt=""><div><img class="word" src="${WORD_W}" alt=""><div class="tag">${esc(d.tagline)}</div></div></div>
+    <div class="abs ss-main" style="color:#fff">
+      <div class="eyebrow ${IN(150, 'fade')}"><span class="ln in a-line" style="--d:150ms"></span>STARTING SOON · เริ่มไลฟ์เร็วๆ นี้</div>
+      ${d.topic ? `<div class="topic ${IN(260, 'up')}">${esc(d.topic)}</div>` : ''}
+      <div class="${IN(420)}">${countBlock('starting')}</div>
+    </div>`];
+
+  R.startingPeople = [() => S.show.speakers.slice(0, 3).map((s) => ({ name: s.name, role: s.role })), (list) => {
+    if (!list.length) return '';
+    const initial = (n) => esc((String(n).replace(/^(คุณ|ดร\.|Dr\.?|Mr\.?|Ms\.?|Mrs\.?)\s*/i, '').trim()[0] || '·').toUpperCase());
+    return `<div class="abs ss-people" style="color:#fff"><div class="k ${IN(300, 'fade')}">ผู้ร่วมรายการ</div>
+      ${list.map((p, i) => `<div class="p ${IN(380 + i * 110, 'right')}"><span class="ix">${initial(p.name)}</span><span class="t"><b>${esc(p.name)}</b>${p.role ? `<span>${esc(p.role)}</span>` : ''}</span></div>`).join('')}</div>`;
+  }];
+
+  R.startingPartners = [() => pmini(), (list) => {
+    if (!list.length) return '';
+    const o = ordered(list).slice(0, 6);
+    return `<div class="abs ss-partners ${IN(200, 'bar')}"><div class="label ${IN(450, 'fade')}"><b>OUR PARTNERS</b><span>พันธมิตรของเรา</span></div><div class="vr"></div>
+      <div class="logos">${o.map((p, i) => logoHtml(p, (p.tier === 'main' ? 'main ' : '') + `in a-rise`, ` style="--d:${520 + i * 80}ms"`)).join('')}</div></div>`;
+  }];
+
+  // Waiting
+  R.waitingBody = [() => ({ name: S.show.brand.name, tagline: S.show.brand.tagline }), (d) => `
+    <div class="abs brand-row on-blue ${IN(0, 'drop')}"><img class="mark" src="${MARK_W}" alt=""><div><img class="word" src="${WORD_W}" alt="${esc(d.name)}"><div class="tag">${esc(d.tagline)}</div></div></div>
+    <div class="abs wait-main">
+      <div class="eyebrow ${IN(120, 'fade')}"><span class="ln in a-line" style="--d:120ms"></span>WAITING</div>
+      <h1 class="${IN(200, 'up')}">รอเริ่มรายการ</h1>
+      <div class="wait-status ${IN(320)}"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>กำลังเตรียมถ่ายทอดสด</div>
+    </div>`];
+
+  R.waitingVideo = [() => !!S.show.waitingClips?.length, (hasClips) => hasClips ? `
+    <div class="abs wait-clip ${IN(340, 'fade')}"><video muted playsinline preload="metadata"></video></div>` : ''];
+
+  R.waitingDeck = [() => {
+    const { brand, info, overlays, speakers } = S.show;
+    return {
+      topic: String(info.topic || '').trim() || `ยินดีต้อนรับสู่ ${brand.name}`,
+      detail: String(info.subtopic || '').trim() || brand.tagline,
+      custom: String(info.waitingSlides || ''),
+      speakers: speakers.filter((s) => s.name).slice(0, 3).map(({ name, role }) => ({ name, role })),
+      partners: overlays.partner ? ordered(pmini()) : [],
+      url: overlays.qr ? String(info.promoUrl || '').trim() : '',
+      caption: info.promoCaption,
+      socials: brand.socials || {}
+    };
+  }, (d) => {
+    const paragraphs = (title, body) => `<h2>${esc(title)}</h2>${body ? `<p>${esc(body)}</p>` : ''}`;
+    const slides = [{ label: 'รายการวันนี้', html: paragraphs(d.topic, d.detail) }];
+    for (const line of d.custom.split(/\r?\n/)) {
+      const [title, ...detail] = line.split('|');
+      const body = detail.join('|').trim();
+      if (title.trim() || body) slides.push({ label: 'ข้อมูลรายการ', html: paragraphs(title.trim() || body, title.trim() ? body : '') });
+    }
+    if (d.speakers.length) {
+      const rows = d.speakers.map(({ name, role }) => `<li><strong>${esc(name)}</strong>${role ? `<span>${esc(role)}</span>` : ''}</li>`).join('');
+      slides.push({ label: 'ผู้ร่วมรายการ', html: `<ul class="wait-list">${rows}</ul>` });
+    }
+    for (const partner of d.partners) {
+      slides.push({ label: 'พันธมิตรผู้สนับสนุน', html: `<div class="wait-partner">${logoImg(partner)}${partner.logo ? `<strong>${esc(partner.name)}</strong>` : ''}</div>` });
+    }
+    const socials = [['Facebook', d.socials.facebook], ['LINE OA', d.socials.line], ['Website', d.socials.website]].filter(([, value]) => value);
+    if (d.url || socials.length) {
+      const rows = socials.map(([label, value]) => `<li><strong>${esc(label)}</strong><span>${esc(value)}</span></li>`).join('');
+      const qr = d.url ? `<div class="wait-qr"><img src="${esc(qrUrl(d.url))}" alt="Promo QR"><p>${esc(d.caption || 'สแกนเพื่อดูรายละเอียด')}</p></div>` : '';
+      slides.push({ label: 'ติดตามเรา', html: `<div class="wait-contact">${rows ? `<ul class="wait-list socials-list">${rows}</ul>` : ''}${qr}</div>` });
+    }
+    return `<div class="abs wait-deck ${IN(260, 'right')}" data-rotate="${slides.length}" data-heads="${esc(JSON.stringify(slides.map((s) => s.label)))}">
+      <div class="wait-deck-head"><b data-head>${slides[0].label}</b>${slides.length > 1 ? `<span data-count>1 / ${slides.length}</span>` : ''}</div>
+      <div class="wait-slides">${slides.map((s, i) => `<div class="slide ${i ? '' : 'cur'}" data-slide="${i}" aria-hidden="${i !== 0}"><div class="wait-content">${s.html}</div></div>`).join('')}</div>
+      ${slides.length > 1 ? '<div class="prog"><i class="run"></i></div>' : ''}
+    </div>`;
+  }];
+
+  // BRB
+  R.brbBg = [() => 1, () => `
+    <div class="abs full white"></div>
+    <img class="abs motif" src="${MARK_B}" alt="" style="left:-380px;bottom:-520px;width:1200px;height:1200px;opacity:.06">`];
+
+  R.brbBody = [() => ({ msg: S.show.info.brbMessage || 'ขอพักสักครู่ แล้วจะกลับมาต่อในไม่ช้า' }), (d) => `
+    <div class="abs brand-row ${IN(0, 'drop')}"><img class="mark" src="${MARK_B}" alt="" style="width:64px;height:64px"><img class="word" src="${WORD_B}" alt="" style="height:26px;width:234px"></div>
+    <div class="abs brb-main">
+      <div class="eyebrow ${IN(120, 'fade')}"><span class="ln in a-line" style="--d:120ms"></span>BE RIGHT BACK</div>
+      <h1 class="${IN(200, 'up')}">พักสักครู่</h1>
+      ${d.msg ? `<div class="msg upd ${IN(320)}">${esc(d.msg)}</div>` : ''}
+      <div class="${IN(440)}">${countBlock('brb')}</div>
+    </div>`];
+
+  R.brbShowcase = [() => pmini(), (list) => {
+    if (!list.length) return '';
+    const o = ordered(list);
+    const heads = o.map((p) => (p.tier === 'main' ? 'MAIN PARTNER' : 'OUR PARTNERS'));
+    return `<div class="abs showcase ${IN(300, 'right')}" data-rotate="${o.length}" data-heads="${esc(JSON.stringify(heads))}">
+      <div class="head"><div><b data-head>${heads[0]}</b><span>ขอบคุณผู้สนับสนุน</span></div><span data-count>1 / ${o.length}</span></div>
+      <div class="slides">${slidesHtml(o)}</div>
+      <div class="foot">${o.map((p, i) => `<span class="${i ? '' : 'cur'}" data-name="${i}">${esc(p.name)}</span>`).join('')}</div>
+      ${o.length > 1 ? '<div class="prog"><i class="run"></i></div>' : ''}</div>`;
+  }];
+
+  // Ending
+  R.endingBody = [() => ({ brand: S.show.brand }), (d) => {
+    const s = d.brand.socials || {};
+    const rows = [['Facebook', s.facebook], ['LINE OA', s.line], ['Website', s.website]].filter((r) => r[1]);
+    return `<div class="abs full blue"></div>
+      <img class="abs motif" src="${MARK_W}" alt="" style="left:-300px;top:-300px;width:1100px;height:1100px;opacity:.06">
+      <div class="abs end-left">
+        <img class="mark ${IN(0, 'pop')}" src="${MARK_W}" alt=""><img class="word ${IN(100)}" src="${WORD_W}" alt="${esc(d.brand.name)}">
+        <div class="tag ${IN(160)}">${esc(d.brand.tagline)}</div>
+        <h1 class="${IN(260, 'up')}">ขอบคุณที่รับชม</h1><div class="en ${IN(380, 'fade')}">THANK YOU FOR WATCHING</div>
+        ${rows.length ? `<div class="socials">${rows.map(([l, v], i) => `<div class="${IN(480 + i * 90, 'left')}"><span>${l}</span>${esc(v)}</div>`).join('')}</div>` : ''}
+      </div>`;
+  }];
+
+  R.endingPartners = [() => ({ list: pmini(), url: S.show.info.promoUrl, cap: S.show.info.promoCaption }), (d) => {
+    const main = d.list.find((p) => p.tier === 'main');
+    const rest = d.list.filter((p) => p !== main).slice(0, 9);
+    const mainHtml = main ? `<div class="mainp ${IN(420, 'pop')}"><small>MAIN PARTNER</small>${logoImg(main)}</div>` : '';
+    // 1 → 1 col, 2–4 → 2 cols, 5–9 → 3 cols
+    const cols = rest.length <= 1 ? 1 : rest.length <= 4 ? 2 : 3;
+    const rows = Math.ceil(rest.length / cols);
+    const maxH = main ? 320 : 560; // leave room for the Main Partner box
+    const grid = rest.length ? `<div class="grid" style="grid-template-columns:repeat(${cols},minmax(0,1fr));max-height:${Math.min(maxH, rows * 220)}px">${rest.map((p, i) => `<div class="cell ${IN(520 + i * 70, 'pop')}">${p.logo ? `<img src="/media/partners/${esc(p.logo)}" alt="${esc(p.name)}">` : esc(p.name)}</div>`).join('')}</div>` : '';
+    const promo = d.url ? `<div class="promo-row ${IN(700)}"><img src="${qrUrl(d.url)}" alt=""><div class="cap"><small>SCAN ME</small>${esc(d.cap || 'สแกนเพื่อดูรายละเอียด')}</div></div>` : '';
+    if (!mainHtml && !grid && !promo) return '';
+    return `<div class="abs end-right ${IN(250, 'right')}"><div class="label ${IN(380, 'fade')}"><b>OUR PARTNERS</b><span>ขอบคุณพันธมิตรที่ร่วมสนับสนุน</span></div>${mainHtml}${grid}${promo}</div>`;
+  }];
+
+  const LAYOUT = {
+    main: ['logo', 'badge', 'dock', 'partners', 'promo', 'lowerThird'],
+    talk: ['talkStage', 'header', 'talkBadge', 'dock', 'partners', 'promo', 'lowerThird'],
+    // Presentation already names the speaker in its side column, so no lower third here.
+    presentation: ['presStage', 'presSide', 'presBadge', 'presSub', 'dock', 'promo'],
+    starting: ['startingBg', 'startingBody', 'startingPeople', 'startingPartners'],
+    brb: ['brbBg', 'brbBody', 'brbShowcase'],
+    ending: ['endingBody', 'endingPartners'],
+    waiting: ['startingBg', 'waitingBody', 'waitingVideo', 'waitingDeck'],
+    transition: []
+  };
+
+  const regions = (LAYOUT[SCENE] || LAYOUT.main).map((name) => {
+    const el = document.createElement('div');
+    el.dataset.region = name;
+    stage.appendChild(el);
+    return { name, el, last: undefined, leaveTimer: null };
+  });
+
+  function markSpeaking() {
+    const sp = activeSpeaker();
+    const id = sp?.id;
+    for (const p of document.querySelectorAll('.plate[data-sp]')) p.classList.toggle('speaking', p.dataset.sp === id);
+    // Talk with one big frame: a lower third for someone without a frame sits over the
+    // video, so the frame's own name plate steps aside while it shows.
+    const over = SCENE === 'talk' && S.show.talkSlots === 1 && sp && S.show.speakers.indexOf(sp) >= 1;
+    stage.classList.toggle('lt-over', !!over);
+  }
+
+  // Things stacked on the bottom dock glide with it (same timing as the bars sliding
+  // in/out) instead of re-rendering, so nothing overlaps mid-animation.
+  let lastDock = null;
+  function setDock() {
+    const s = bottomStack();
+    if (lastDock === s.base) return;
+    stage.style.setProperty('--dock', s.base + 'px');
+    stage.style.setProperty('--dock-bar', (s.bar ? BAR_H : 0) + 'px');
+    lastDock = s.base;
+  }
+
+  let renderedCountdown, renderedSpeaker;
+  function render() {
+    if (!S) return;
+    renderedCountdown = cdState();
+    renderedSpeaker = activeSpeaker()?.id;
+    setDock();
+    document.documentElement.style.setProperty('--blue', S.show.brand.blue || '#0047AF');
+    for (const r of regions) {
+      const [select, draw] = R[r.name];
+      const data = select();
+      const key = JSON.stringify(data);
+      if (key === r.last) continue;
+      r.last = key;
+      const html = draw(data);
+      clearTimeout(r.leaveTimer);
+      if (!html && r.el.childElementCount && !r.el.classList.contains('leaving')) {
+        // animate out, then empty (unless something new arrived meanwhile)
+        r.el.classList.add('leaving');
+        r.leaveTimer = setTimeout(() => { r.el.classList.remove('leaving'); r.el.innerHTML = ''; }, 460);
+        continue;
+      }
+      r.el.classList.remove('leaving');
+      r.el.innerHTML = html;
+      if (r.name === 'dock') updateDock(true);
+      if (r.el.querySelector('[data-rotate]')) startRotate(r.el);
+    }
+    updateDock();
+    markSpeaking();
+    if (SCENE === 'starting' || SCENE === 'brb') syncCountdown();
+  }
+
+  // ---- entrance when this scene goes on air ----
+  let enterTimer = null, wasOnAir = false;
+  function playEntrance(base = 0) {
+    if (stage.classList.contains('enter')) {
+      stage.classList.remove('enter');
+      void stage.offsetWidth;
+    }
+    stage.classList.remove('armed');
+    stage.style.setProperty('--base', base + 'ms');
+    stage.classList.add('enter');
+    clearTimeout(enterTimer);
+    enterTimer = setTimeout(() => stage.classList.remove('enter'), base + 2600);
+  }
+  // While this scene is off air its entrance elements wait hidden ("armed"), so when it
+  // cuts in nothing flashes before the entrance plays. Studio-mode preview shows it static.
+  function arm(on) {
+    if (on && !stage.classList.contains('armed')) { clearTimeout(enterTimer); stage.classList.remove('enter'); stage.classList.add('armed'); }
+    if (!on) stage.classList.remove('armed');
+  }
+  // The state arrives just after the cut; under Logo Wipe the panel still covers ~150ms more.
+  const enterBase = () => (S?.show.transition === 'wipe' ? 80 : 0);
+  const playingWaiting = () => S.live.program === 'waiting' || S.live.waitingPlayback || qs.has('onair') || (S.live.studio && S.live.preview === 'waiting');
+  const failedClips = new Set();
+  let playlistKey = '';
+
+  function loadClip(video, file) {
+    video.dataset.file = file;
+    video.src = `/media/waiting/${encodeURIComponent(file)}?k=${encodeURIComponent(KEY)}`;
+    if (playingWaiting()) video.play().catch(() => {});
+  }
+
+  function syncWaitingVideo() {
+    const video = stage.querySelector('.wait-clip video');
+    if (!video) return;
+    const audioOn = S.live.program === 'waiting' || S.live.waitingPlayback === 'handover';
+    video.muted = !(window.obsstudio && audioOn && S.live.waitingClipAudio);
+    const clips = S.show.waitingClips || [];
+    const key = clips.map((clip) => clip.file).join(',');
+    if (key !== playlistKey) {
+      playlistKey = key;
+      failedClips.clear();
+    }
+    video.loop = clips.length === 1;
+    const current = clips.find((clip) => clip.file === video.dataset.file && !failedClips.has(clip.file));
+    if (!current) {
+      const next = clips.find((clip) => !failedClips.has(clip.file));
+      if (next) loadClip(video, next.file);
+      else video.pause();
+    } else if (playingWaiting()) {
+      if (video.paused && !video.error) video.play().catch(() => {});
+    } else video.pause();
+  }
+
+  if (SCENE === 'waiting') {
+    const advance = (event) => {
+      const video = event.target;
+      if (video.tagName !== 'VIDEO' || !video.dataset.file) return;
+      const { file } = video.dataset;
+      if (event.type === 'error') failedClips.add(file);
+      const clips = S.show.waitingClips || [];
+      const index = clips.findIndex((clip) => clip.file === file);
+      const ordered = clips.slice(index + 1).concat(clips.slice(0, index + 1));
+      const next = ordered.find((clip) => !failedClips.has(clip.file));
+      if (next) loadClip(video, next.file);
+    };
+    stage.addEventListener('ended', advance, true);
+    stage.addEventListener('error', advance, true);
+  }
+
+  function followProgram(first) {
+    const onAir = S.live.program === SCENE || qs.has('onair'); // ?onair = preview outside OBS
+    const previewing = S.live.studio && S.live.preview === SCENE;
+    if (onAir) {
+      if (!wasOnAir) {
+        playEntrance(first ? 0 : enterBase());
+        if (SCENE === 'waiting' && !first) startRotate(stage);
+      }
+    }
+    else arm(!previewing);
+    if (SCENE === 'waiting') syncWaitingVideo();
+    wasOnAir = onAir;
+  }
+
+  // ---- ticker: one message at a time, long ones pan to show the end ----
+  let tickGen = 0;
+  function startTicker() {
+    const gen = ++tickGen;
+    const box = document.querySelector('[data-ticker]');
+    if (!box) return;
+    const msgs = [...box.querySelectorAll('.msg')];
+    let i = 0;
+    const show = () => {
+      if (gen !== tickGen || !box.isConnected) return;
+      msgs.forEach((m, k) => { m.classList.toggle('prev', k !== i && m.classList.contains('cur')); m.classList.toggle('cur', k === i); });
+      const n = box.querySelector('[data-tn]');
+      if (n) n.textContent = `${i + 1}/${msgs.length}`;
+      const span = msgs[i].querySelector('span');
+      span.style.transition = 'none';
+      span.style.transform = 'none';
+      const over = span.scrollWidth - msgs[i].clientWidth;
+      let slot = 7000;
+      if (over > 0) {
+        const pan = Math.max(2500, over * 22); // ~45px/s
+        slot = 2200 + pan + 2200;
+        setTimeout(() => {
+          if (gen !== tickGen || !box.isConnected) return;
+          span.style.transition = `transform ${pan}ms linear`;
+          span.style.transform = `translateX(${-over}px)`;
+        }, 2200);
+      }
+      if (msgs.length > 1 || over > 0) setTimeout(() => { if (gen !== tickGen) return; i = (i + 1) % msgs.length; show(); }, slot);
+    };
+    requestAnimationFrame(show);
+  }
+
+  // ---- showcase rotation ----
+  function startRotate(scope) {
+    const box = scope.querySelector('[data-rotate]');
+    if (!box) return;
+    const n = Number(box.dataset.rotate) || 1;
+    if (n < 2) return;
+    const gen = (box._gen = (box._gen || 0) + 1);
+    const heads = JSON.parse(box.dataset.heads || '[]');
+    let i = 0;
+    const show = (prev) => {
+      box.querySelectorAll('[data-slide]').forEach((s) => {
+        const k = Number(s.dataset.slide);
+        s.classList.toggle('prev', k === prev);
+        s.classList.toggle('cur', k === i);
+        if (s.hasAttribute('aria-hidden')) s.setAttribute('aria-hidden', k !== i);
+      });
+      box.querySelectorAll('[data-name]').forEach((s) => s.classList.toggle('cur', Number(s.dataset.name) === i));
+      const c = box.querySelector('[data-count]');
+      if (c) c.textContent = `${i + 1} / ${n}`;
+      const h = box.querySelector('[data-head]');
+      if (h && heads[i]) h.textContent = heads[i];
+      const bar = box.querySelector('.prog i');
+      if (bar) { bar.classList.remove('run'); void bar.offsetWidth; bar.classList.add('run'); }
+    };
+    const step = () => {
+      if (!box.isConnected || gen !== box._gen) return;
+      const prev = i;
+      i = (i + 1) % n;
+      show(prev);
+      setTimeout(step, SLIDE_MS);
+    };
+    show();
+    setTimeout(step, SLIDE_MS);
+  }
+
+  // ticking bits: clock, countdown, lower-third expiry
+  if (SCENE !== 'transition') {
+    setInterval(() => {
+      if (!S) return;
+      const clock = clockText();
+      for (const el of document.querySelectorAll('[data-clock]')) {
+        if (el.textContent !== clock) el.textContent = clock;
+      }
+      if (cdState() !== renderedCountdown || activeSpeaker()?.id !== renderedSpeaker) render();
+      if ((SCENE === 'starting' || SCENE === 'brb') && renderedCountdown === 'run') tickCountdown();
+    }, 250);
+  }
+
+  const wipe = SCENE === 'transition' ? mountLogoWipe(stage) : null;
+
+  // Images that failed (e.g. server was restarting) retry by themselves.
+  document.addEventListener('error', (e) => {
+    const img = e.target;
+    if (img.tagName !== 'IMG') return;
+    const tries = Number(img.dataset.tries || 0);
+    if (tries >= 20) return;
+    img.dataset.tries = tries + 1;
+    setTimeout(() => {
+      const base = img.getAttribute('src').replace(/([?&])r=\d+$/, '');
+      img.src = base + (base.includes('?') ? '&' : '?') + 'r=' + Date.now();
+    }, 1500);
+  }, true);
+
+  // Live connection over WebSocket. OBS's embedded browser allows only 6 HTTP
+  // connections per host, so overlays on EventSource would starve each other.
+  let fresh = true, firstState = true;
+  function connect() {
+    const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const ws = new WebSocket(`${protocol}//${location.host}/ws?k=${encodeURIComponent(KEY)}`);
+    ws.onmessage = (e) => {
+      const { event, data } = JSON.parse(e.data);
+      if (event === 'state') {
+        S = data;
+        if (SCENE === 'transition') {
+          document.documentElement.style.setProperty('--blue', S.show.brand.blue || '#0047AF');
+          return;
+        }
+        if (fresh) {
+          // after a (re)connect, redraw everything so nothing stale or broken stays on screen
+          failedClips.clear();
+          for (const r of regions) r.last = undefined;
+          fresh = false;
+        }
+        render();
+        followProgram(firstState);
+        firstState = false;
+      } else if (event === 'wipe') wipe?.play();
+    };
+    ws.onclose = () => {
+      fresh = true;
+      if (SCENE === 'waiting' && S?.live.waitingPlayback) {
+        S.live.waitingPlayback = null;
+        syncWaitingVideo();
+      }
+      setTimeout(connect, 1000);
+    };
+  }
+  connect();
+})();

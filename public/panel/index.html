@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0B0B0C">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Iconnex Live · Control Panel</title>
+<link rel="icon" href="/brand/mark-blue.png">
+<link rel="apple-touch-icon" href="/brand/mark-blue.png">
+<link rel="stylesheet" href="/shared/fonts.css">
+<link rel="stylesheet" href="panel.css">
+<link rel="stylesheet" href="/shared/wipe.css">
+</head>
+<body data-tab="live" data-tool="lt" data-ptab="scene">
+
+<div id="locked" class="locked" hidden>
+  <img src="/brand/mark-blue.png" alt="" width="72" height="72">
+  <h1>สแกน Pairing QR เพื่อเข้าใช้</h1>
+  <p>เปิดหน้าตั้งค่าบนเครื่องที่รัน OBS แล้วสแกน QR ด้วยมือถือหรือ iPad ที่ต่อ Wi‑Fi วงเดียวกัน</p>
+</div>
+
+<div id="app" class="app" hidden>
+  <header class="topbar">
+    <div class="brand-dot"><img src="/brand/mark-white.png" alt="Iconnex World"></div>
+    <nav class="seg nav" id="nav"></nav>
+    <div class="spacer"></div>
+    <a class="guide-btn" href="/guide/" target="_blank" rel="noopener">คู่มือ</a>
+    <div class="status-pill" id="statusPill"></div>
+    <div id="recBtn"></div>
+    <div id="liveBtn"></div>
+  </header>
+
+  <!-- phone header -->
+  <header class="phone-head">
+    <div class="ph-row">
+      <div class="brand-dot sm"><img src="/brand/mark-white.png" alt="Iconnex World"></div>
+      <span class="ph-title" id="phTitle">ควบคุมสด</span>
+      <span class="ph-status" id="phStatus"></span>
+      <a class="guide-btn sm" href="/guide/" target="_blank" rel="noopener">คู่มือ</a>
+    </div>
+    <div class="ph-row ph-live">
+      <div class="ph-card" id="phCard"></div>
+      <div id="liveBtnPhone"></div>
+    </div>
+  </header>
+
+  <div id="banner"></div>
+
+  <nav class="more-nav seg" id="moreNav"></nav>
+
+  <main class="views">
+    <section class="view view-live">
+      <div class="col-main">
+        <div class="card sec-scenes" id="secScenes">
+          <div id="sceneProgram"></div>
+          <section class="quick-audio" id="quickAudio" aria-label="ไมค์ที่คุมจากหน้า Scene"></section>
+          <div class="scene-controls" id="sceneControls"></div>
+        </div>
+        <div class="card sec-audio" id="secAudio"></div>
+      </div>
+      <div class="col-side">
+        <div class="monitor sec-monitor" id="secMonitor">
+          <img id="programImg" alt="">
+          <span class="mon-tag"><i></i>บนจอตอนนี้</span>
+          <span class="mon-name" id="monName"></span>
+          <span class="mon-empty" id="monEmpty">ภาพจาก OBS</span>
+        </div>
+        <div id="secSafe" class="sec-safe"></div>
+        <div class="card tools" id="secTools"></div>
+      </div>
+    </section>
+
+    <section class="view view-info card-pair" id="viewInfo"></section>
+    <section class="view view-partner" id="viewPartner"></section>
+    <section class="view view-settings" id="viewSettings"></section>
+  </main>
+
+  <div class="phone-safe" id="phoneSafe"></div>
+  <nav class="phone-nav seg" id="phoneNav"></nav>
+  <div class="toast" id="toast" hidden></div>
+</div>
+
+<script src="/shared/wipe.js"></script>
+<script src="panel.js"></script>
+</body>
+</html>

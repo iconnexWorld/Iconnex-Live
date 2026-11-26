@@ -1,0 +1,107 @@
+# Handoff — Iconnex Live (สถานะ ณ 2026-11-24)
+
+เอกสารส่งต่องานสำหรับ session ถัดไป อ่านไฟล์นี้ก่อน แล้วค่อยอ่าน [docs/SPEC.md](docs/SPEC.md), [GLOSSARY.md](GLOSSARY.md), [docs/adr/](docs/adr/) และ [README.md](README.md)
+
+## ผู้ใช้และวิธีทำงานด้วย
+
+- คุยภาษาไทย ชอบคำตอบสั้น ตรง ให้ลงมือทำเลย
+- เน้นดีไซน์แบบเรียบ มินิมอล ดูเป็นธุรกิจ น่าเชื่อถือ **ไม่เอา AI slop** (ไล่สีจัด แสงเรือง อีโมจิ)
+- ใส่ใจการใช้งานจริง: ต้องไม่งง ไม่ชิด ไม่ล้นขอบ ตัวไทยต้องไม่โดนตัด (line-height 1.45)
+- Scene บนจอไลฟ์ใช้สีของ Iconnex World: น้ำเงินรอยัล `#0047AF` + ขาว ส่วน Control Panel เป็นโทนมืด `#0B0B0C` สีเน้นน้ำเงินแบรนด์
+- เรียกผู้สนับสนุนว่า **Partner** (ไม่ใช่ Sponsor)
+- ทดสอบใน **OBS จริง** ทุกครั้งที่แก้ overlay — บั๊กหลายตัวเจอเฉพาะใน OBS
+- ใน PowerShell ของผู้ใช้ `npm` ถูก Execution Policy บล็อก → ใช้ `npm.cmd` หรือ `build.bat` (อย่าไปแก้ Execution Policy)
+- อย่าพิมพ์รหัสผ่าน OBS แทนผู้ใช้ ให้ผู้ใช้ใส่เองในหน้า ตั้งค่า
+
+## สถานะตอนนี้
+
+ใช้งานได้จริงแล้วกับ OBS 33.0.1 บนเครื่องผู้ใช้ (Windows 11, Node 26)
+
+| ส่วน | สถานะ |
+|---|---|
+| เซิร์ฟเวอร์ (`server/`) | ✅ ใช้ได้ |
+| ติดตั้ง Scene collection “Iconnex Live” ใน OBS | ✅ ทดสอบใน OBS จริงแล้ว |
+| Overlay 6 Scene + Logo Wipe | ✅ ทดสอบใน OBS จริงแล้ว |
+| Control Panel iPad / มือถือ / คอม | ✅ ทดสอบในเบราว์เซอร์แล้ว |
+| Pairing QR + token | ✅ |
+| อัปโหลดโลโก้ Partner | ✅ |
+| แท็บ ข้อมูลไลฟ์ (Show Info) | ✅ |
+| หน้าคู่มือ `/guide/` | ✅ |
+| `.exe` พกพา (`build.bat` → `dist/IconnexLive-0.2.0-windows.zip`, 40 MB) | ✅ 0.2.0 (รวมดีไซน์รอบ 2) รันจากโฟลเดอร์ใหม่ได้ ไม่ต้องมี Node |
+| เริ่มสตรีมจริง / อัดวิดีโอ | ⚠️ ยังไม่ได้ทดสอบ (ไม่กดเพราะจะออกอากาศจริง) |
+| ปุ่ม Safe, มิเตอร์เสียง, ปิดเสียงไมค์ | ⚠️ ยังไม่ได้ทดสอบกับไมค์จริง |
+| Studio Mode (Preview → TAKE) | ⚠️ ยังไม่ได้ทดสอบใน OBS |
+| รันบนเครื่องอื่นจริง / Mac | ⚠️ ยังไม่ได้ทดสอบ |
+
+`data/show.json` ตอนนี้มี **ข้อมูลตัวอย่าง** (ชื่อคน/บริษัทสมมติ) ที่ผู้ใช้ขอไว้ดูหน้าตา Partner 4 รายใช้โลโก้ตัวอย่าง SVG ที่ทำขึ้นเอง (ต้นฉบับใน `data/mock-logos/`, เป็นบริษัทสมมติ ไม่ใช่แบรนด์จริง); รูปที่ผู้ใช้เคยอัปโหลดสำรองไว้ใน `data/partners-backup/`
+
+## โครงสร้างโค้ด (สั้นๆ)
+
+- `server/index.js` — HTTP routes, auth (`?t=` token สำหรับ panel, `?k=` overlayKey สำหรับ overlay), Pairing QR, `/qr.svg`, `/guide/`, เปิดเบราว์เซอร์อัตโนมัติ (`IX_NO_BROWSER=1` ปิด, `IX_DEBUG=1` log ทุก request)
+- `server/obs.js` — client obs-websocket v5 บน WebSocket ในตัวของ Node, reconnect เอง
+- `server/live.js` — state สด + ทุก action จาก panel (switch scene, wipe, safe, lower third, partner, info…) + โหลด overlay ใหม่ใน OBS ครั้งแรกที่เชื่อมต่อ
+- `server/installer.js` — สร้าง/ซ่อม Scene collection (idempotent), วาง transform, ตัวกรองไมค์, layout Talk 1–3 ช่อง, ดึงรายชื่ออุปกรณ์
+- `server/scenes.js` — ชื่อ Scene/Source และพิกัดกรอบภาพ **ต้องตรงกับ** `public/overlay/overlay.js` (`talkFrames`, `PRES`)
+- `server/hub.js` — ส่ง state ให้ client: panel ใช้ SSE, overlay ใช้ WebSocket
+- `server/ws.js` — WebSocket server เขียนเอง (ไม่มี dependency)
+- `server/store.js` — `data/show.json` (ย้ายเครื่องได้) และ `data/station.json` (ของเครื่องนี้: รหัส OBS, token — ห้ามแชร์); ใน `.exe` อ่านไฟล์ข้างตัว exe
+- `public/overlay/` — หน้าเดียวเรนเดอร์ตาม `?scene=`; แต่ละ region re-render เฉพาะเมื่อข้อมูลของตัวเองเปลี่ยน (marquee จะได้ไม่สะดุด)
+- `public/panel/` — Control Panel (vanilla JS, ไม่มี build)
+- `public/guide/` — คู่มือ
+- `scripts/build.mjs` — esbuild bundle → `node --build-sea` → คัดลอก public/ฟอนต์/โลโก้ → zip
+
+## บทเรียนสำคัญ (อย่าทำพลาดซ้ำ)
+
+1. **OBS (CEF) จำกัด 6 HTTP connection ต่อ host** — overlay 7 ตัวบน SSE ทำให้ Logo Wipe ไม่ทำงานและรูปโหลดไม่ขึ้น → overlay ต้องใช้ WebSocket (`/ws?k=`) ห้ามกลับไปใช้ EventSource
+2. แก้ไฟล์ overlay แล้ว OBS ยังรันโค้ดเก่า → รีสตาร์ทเซิร์ฟเวอร์ (มันสั่ง refresh overlay ให้เอง) หรือกดปุ่ม “รีเฟรชกราฟิกใน OBS” ในแท็บตั้งค่า
+3. ทดสอบส่งข้อความไทยด้วย `curl` ใน Git Bash จะกลายเป็น `???` (encoding ของ shell) → ใช้สคริปต์ Node `fetch` แทน
+4. เคยเจอ 2 ครั้ง: สั่งสลับ Scene แล้ว OBS ไม่เปลี่ยน (เกิดหลังรีเฟรช overlay) — ทำซ้ำไม่ได้ ตอนนี้ `switchProgram` เช็กกับ OBS และ retry 1 ครั้ง (log `[scene] ... retrying`) ถ้าเจออีกให้ดู log นี้
+5. Presentation ไม่มี Lower Third (มีชื่อผู้พูดในคอลัมน์ขวาอยู่แล้ว); Promo QR ใน Talk/Presentation มีตำแหน่งเฉพาะ
+
+## วิธีทดสอบที่ใช้
+
+- รันเซิร์ฟเวอร์: `IX_NO_BROWSER=1 node server/index.js` (เพิ่ม `IX_DEBUG=1` เพื่อดู request)
+- ทดสอบโดยไม่ยุ่งข้อมูลจริง: `IX_DATA=<โฟลเดอร์ scratch>` (ต้องก๊อป `data/brand/*.png` ไปด้วย) → จะได้พอร์ต 7778 ถ้า 7777 ไม่ว่าง
+- ภาพจาก OBS: `GET /api/program.jpg` (header `x-ix-token`) หรือ `GetSourceScreenshot` ผ่าน `ObsClient`
+- ส่ง action: `POST /api/action` JSON `{type, ...}` — ดูรายการทั้งหมดใน `Live.action()` (`server/live.js`)
+- สร้าง zip: `build.bat` หรือ `npm.cmd run build`
+
+## รอบปรับดีไซน์ + ความเร็ว (2026-11-24 รอบ 2)
+
+ทดสอบใน OBS จริงแล้ว (screenshot ทุก Scene + Logo Wipe กลางทาง)
+
+- **Overlay animation**: ทั้ง Scene เล่น entrance แบบไล่จังหวะ (`#stage.enter .in`, delay ด้วย `--d`) เมื่อ `S.live.program` เปลี่ยนมาเป็น Scene นี้ (`followProgram()`); ตอนไม่ได้ออกจอจะ `armed` (ซ่อน `.in` รอไว้) ยกเว้นเป็น Preview ใน Studio Mode — **`obsSourceActiveChanged` ของ OBS 33 ไม่ยิงมาให้ ใช้ไม่ได้** (ทดสอบด้วยการถ่ายเฟรมแล้ว); region ที่ข้อมูลหายจะเล่น `.leaving` 450ms ก่อนลบ; `.upd` = เล่นทุกครั้งที่ข้อมูลเปลี่ยน
+- **ห้ามขยับกรอบภาพ/mask** ใน Talk/Presentation (ต้องตรงกับวิดีโอใน OBS) — animate ได้แค่ป้าย/ข้อความ
+- ป้ายชื่อ (Lower Third) เปิด/ปิดเป็นชิ้นเดียวด้วย clip-path บน `.lt-clip` (keyframe ต้องระบุค่า clip ทั้ง from และ to — ถ้าเริ่มจาก `none` เบราว์เซอร์จะกระโดดไม่ไล่ค่า เคยทำให้ป้ายหายวับ) ห้ามใช้ `filter: drop-shadow` กับมัน (ทำเฟรมแรกค้าง ~0.2 วิ); ปุ่มป้ายชื่อใน Panel ห้ามใส่เวลา (`until`) ใน HTML ไม่งั้นปุ่มถูกสร้างใหม่ทุกครั้งที่เซิร์ฟเวอร์ยืนยัน; ใน Talk ถ้าคนนั้นมีกรอบอยู่แล้ว จะไฮไลต์ป้ายในกรอบแทน (`.plate.speaking` ใช้ CSS `scale` เพราะ `transform` ถูก animation fill ทับ)
+- Partner Bar: โลโก้ช่องกว้างคงที่ 200px และวนซ้ำจนยาวเกินจอเสมอ (เดิมโลโก้แคบแล้วแถบว่างครึ่งขวา)
+- แถบล่าง (Ticker + Partner) ใช้คอลัมน์ label กว้างเท่ากัน 232px; Ticker ขึ้นทีละข้อความ (ข้อความยาวจะเลื่อนให้อ่านจนจบ); ความสูงใหม่ Partner 76 / Ticker 52 (`BAR_H`, `TICK_H`)
+- **แถบล่าง = กล่องเดียว (`.dock`)**: Ticker กับ Partner Bar เป็น 2 slot ในกล่องเดียว แต่ละ slot ยืด/หดความสูง 0↔เต็ม (`updateDock()`) — เคยแยกเป็น 2 region แล้วเกิดช่องว่าง/ทับกันตอนเปิดปิด เพราะ Partner Bar ดีเลย์ ~0.3 วิ (รอโหลดรูป) ห้ามแยกกลับ
+- ของที่ลอยเหนือแถบล่าง (QR, ป้ายชื่อ, การ์ด Partner) ใช้ `bottom: calc(var(--dock) + Npx)` + `.dock-follow` (timing เดียวกับ slot: `--dock-t`) — ห้ามใส่ค่า bottom ลงใน data ของ region
+- Partner แบบ Card: Main มุมขวาล่าง (QR ขึ้นไปอยู่เหนือการ์ด), Talk การ์ดเล็ก (1 ช่อง = คอลัมน์ขวาใต้ QR), **Presentation บังคับเป็น Bar เสมอ** (`pMode()`)
+- ทดสอบเลย์เอาต์: รันเซิร์ฟเวอร์แยก `IX_DATA=<สำเนา data> IX_NO_BROWSER=1` (ตั้ง obs port ผิดใน station.json สำเนา) แล้วเปิด overlay ด้วย `?onair` (ทำตัวเหมือนออกจอ) — รอบนี้ตรวจอัตโนมัติด้วย getBoundingClientRect ทุกชุด Bar/Card × Ticker × Partner × Talk 1–3 ทั้งตอนนิ่งและทุก 30ms ระหว่าง animation = 0 ปัญหา
+- ภาพ/คลิปสำหรับทีม: `review/` (index.html + mp4) เผยแพร่เป็น artifact https://claude.ai/artifact/MnqiqZzW8i8Xz7hfm75hEM
+- Countdown: ตัวเลขหมุนทีละหลัก + แถบเวลา; ถ้ายังไม่กดนับ จะแสดง “อีกสักครู่” แทน 05:00 ค้าง; หมดเวลา = “กำลังจะเริ่มแล้ว”
+- Starting Soon มีคอลัมน์ “ผู้ร่วมรายการ”; BRB การ์ด Partner เปลี่ยนแบบเลื่อน + ชื่อ Partner; Logo Wipe เป็น 2 ชั้น (ขาวนำ น้ำเงินตาม) ยังปิดจอเต็มที่ 420–580ms
+- **Control Panel กดแล้วเปลี่ยนทันที**: `optimistic()` ใน panel.js เปลี่ยน state ในเครื่องก่อน แล้ว re-apply ทุกครั้งที่ state ใหม่มาจนเซิร์ฟเวอร์ยืนยัน (หมดอายุ 4 วิ, ถ้า error ดึง `/api/state` คืน) — วัดได้ UI 1ms, OBS ยืนยัน ~0.5 วิ
+- ภาพจอ monitor รีเฟรชทุก 0.7 วิ และยิงเพิ่มทันทีหลังกดสลับ Scene; server cache screenshot 250ms
+- ปุ่ม Scene มีภาพย่อ layout + คีย์ลัด 1–6 (T = TAKE); ตัวนับถอยหลังย้ายมาอยู่ใต้ปุ่ม Scene; ป้ายชื่อมีแถบเวลาที่เหลือ; แท็บข้อมูลไลฟ์แบ่งกลุ่ม; ตั้งค่ามีเลขขั้นตอน 1–4
+- Safe: ปิดไมค์ทุกตัวพร้อมกันก่อน แล้วค่อยไป BRB ด้วย transition ที่เลือก (เดิม Cut) — ต้องรีสตาร์ทเซิร์ฟเวอร์
+- เปิดซ้ำ (single instance): ตอนสตาร์ตถ้าพอร์ตไม่ว่าง จะถาม `GET /api/instance` (id = sha256 ของ token) ถ้าเป็นชุดเดียวกัน → เปิด Panel ของตัวที่รันอยู่แล้วปิดตัวเองใน 2.5 วิ; ถ้าเป็นชุดอื่น → ไปพอร์ตถัดไปตามเดิม
+- server: cache ชื่อ transition ของ OBS (ไม่ถามทุกครั้งที่สลับ) — **ต้องรีสตาร์ทเซิร์ฟเวอร์ถึงจะมีผล** (รอบนี้ปิดเซิร์ฟเวอร์เดิมไม่ได้ ยังไม่ได้ทดสอบส่วนนี้)
+
+## งานที่เหลือ (เรียงตามความสำคัญ)
+
+1. ทดสอบกับอุปกรณ์จริง: Safe mode, mute, มิเตอร์เสียง, Studio Mode/TAKE, อัดวิดีโอ (และสตรีมจริงเมื่อผู้ใช้พร้อม)
+2. ทดสอบบนเครื่องอื่นจริง + สแกน QR จากมือถือ (Firewall)
+3. Export/Import Show Package (`.iconnex.zip`) — ตอนนี้ใช้ก๊อปโฟลเดอร์ `data/`
+4. Presentation แบบจอเต็ม + กล้องวงกลม (ตอนนี้มีแค่แบบแบ่งจอ)
+5. เพลงรอค่อยๆ เบาลงตอนออกจาก Starting Soon / BRB
+6. หน้าแก้ Brand Kit เต็มรูปแบบ (สี, โลโก้ช่อง) — ตอนนี้แก้ได้แค่โซเชียลและ tagline
+7. ไอคอน `.exe`, code signing, build สำหรับ Mac (ต้องสั่งบน Mac)
+8. โฟลเดอร์นี้ยังไม่เป็น git repo — ถ้าผู้ใช้ตกลง ควร `git init` แล้ว commit
+
+## ลิงก์
+
+- ดีไซน์ (Claude Design canvas): https://claude.ai/artifact/7MyEtnCMbKXRekmhugCEqD
+- เพจลูกค้า: https://www.facebook.com/IconnexWorld
+- ไฟล์โลโก้ต้นฉบับ: `data/brand/logo-full-*.webp`, `logo-blue-bg.jpg`

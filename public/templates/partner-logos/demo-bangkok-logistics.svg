@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 460 120" width="460" height="120">
+  <path d="M10 28 L42 60 L10 92 L30 92 L62 60 L30 28 Z" fill="#F07A1A"/>
+  <path d="M46 28 L78 60 L46 92 L66 92 L98 60 L66 28 Z" fill="#1F2937"/>
+  <text x="116" y="62" font-family="Segoe UI, Arial, sans-serif" font-size="40" font-weight="800" fill="#1F2937" letter-spacing="2">BANGKOK</text>
+  <text x="118" y="94" font-family="Segoe UI, Arial, sans-serif" font-size="22" font-weight="600" fill="#F07A1A" letter-spacing="8.5">LOGISTICS</text>
+</svg>

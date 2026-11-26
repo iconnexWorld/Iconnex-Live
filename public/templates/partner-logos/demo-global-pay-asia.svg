@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 120" width="440" height="120">
+  <circle cx="56" cy="60" r="40" fill="#0F7C8C"/>
+  <ellipse cx="56" cy="60" rx="17" ry="40" fill="none" stroke="#fff" stroke-width="4"/>
+  <path d="M18 46 H94 M18 74 H94" stroke="#fff" stroke-width="4"/>
+  <text x="114" y="66" font-family="Segoe UI, Arial, sans-serif" font-size="46" font-weight="700" fill="#0B3C49">global<tspan fill="#0F7C8C">pay</tspan></text>
+  <text x="116" y="96" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="600" fill="#5B7780" letter-spacing="9">ASIA</text>
+</svg>

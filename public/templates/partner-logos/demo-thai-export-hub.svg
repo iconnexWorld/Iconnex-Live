@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 120" width="440" height="120">
+  <circle cx="58" cy="60" r="42" fill="none" stroke="#0E8A5F" stroke-width="8"/>
+  <circle cx="58" cy="60" r="12" fill="#0E8A5F"/>
+  <path d="M58 60 L92 26 M80 26 L92 26 L92 38" fill="none" stroke="#0E8A5F" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="118" y="64" font-family="Segoe UI, Arial, sans-serif" font-size="42" font-weight="300" fill="#13322A">Thai<tspan font-weight="800">Export</tspan></text>
+  <rect x="120" y="76" width="74" height="26" rx="5" fill="#0E8A5F"/>
+  <text x="157" y="96" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="700" fill="#fff" text-anchor="middle" letter-spacing="4">HUB</text>
+</svg>

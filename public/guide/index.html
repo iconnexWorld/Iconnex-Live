@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>คู่มือ Iconnex Live</title>
+<link rel="icon" href="/brand/mark-blue.png">
+<link rel="stylesheet" href="/shared/fonts.css">
+<style>
+  :root { --blue: #0047AF; --ink: #0A1F44; --muted: #5A6A86; --line: #DCE3EE; --mist: #F1F4F9; --amber: #92400E; --amber-bg: #FEF3C7; --red: #DC2626; --green: #16A34A; }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; font-family: 'Inter', 'IBM Plex Sans Thai', system-ui, sans-serif; color: var(--ink); background: #fff; font-size: 17px; line-height: 1.6; -webkit-font-smoothing: antialiased; }
+  .page { max-width: 1040px; margin: 0 auto; padding: 0 24px 80px; }
+  header.top { display: flex; align-items: center; gap: 16px; padding: 28px 0 8px; }
+  header.top img { width: 52px; height: 52px; }
+  header.top h1 { margin: 0; font-size: 28px; line-height: 1.2; }
+  header.top p { margin: 2px 0 0; color: var(--muted); font-size: 15px; }
+  header.top button { margin-left: auto; height: 40px; padding: 0 16px; border-radius: 20px; border: 1px solid var(--line); background: #fff; font: inherit; font-size: 14px; color: var(--ink); cursor: pointer; }
+  nav.jump { position: sticky; top: 0; z-index: 5; display: flex; gap: 6px; flex-wrap: wrap; padding: 12px 0; background: rgba(255,255,255,.94); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
+  nav.jump a { padding: 6px 14px; border-radius: 16px; background: var(--mist); color: var(--ink); text-decoration: none; font-size: 14px; font-weight: 500; }
+  nav.jump a:hover { background: #E3E9F3; }
+  section { padding-top: 44px; }
+  h2 { margin: 0 0 4px; font-size: 26px; line-height: 1.3; }
+  .sub { margin: 0 0 20px; color: var(--muted); }
+  .grid { display: grid; gap: 14px; }
+  .g3 { grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); }
+  .g2 { grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); }
+  .card { border: 1px solid var(--line); border-radius: 16px; padding: 18px 20px; background: #fff; }
+  .card h3 { margin: 0 0 6px; font-size: 18px; display: flex; align-items: center; gap: 10px; }
+  .card p { margin: 0; color: var(--muted); font-size: 15px; }
+  .num { flex: none; width: 32px; height: 32px; border-radius: 50%; background: var(--blue); color: #fff; font-size: 16px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+  .step .big { font-size: 15px; color: var(--ink); margin-top: 10px; }
+  .ui { display: inline-block; padding: 0 8px; border-radius: 6px; background: var(--mist); border: 1px solid var(--line); font-weight: 600; font-size: 14px; color: var(--ink); white-space: nowrap; }
+  .ui.blue { background: var(--blue); border-color: var(--blue); color: #fff; }
+  .ui.amber { background: var(--amber-bg); border-color: #FCD34D; color: var(--amber); }
+  .note { margin-top: 14px; padding: 12px 16px; border-radius: 12px; background: var(--amber-bg); color: #78350F; font-size: 15px; }
+
+  /* control panel diagram */
+  .diagram { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 24px; align-items: start; }
+  .diagram svg { width: 100%; height: auto; border-radius: 16px; display: block; }
+  .legend { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+  .legend li { display: flex; gap: 12px; align-items: flex-start; }
+  .legend b { display: block; font-size: 16px; }
+  .legend span.t { color: var(--muted); font-size: 15px; }
+
+  /* scenes */
+  .scene { border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: #fff; }
+  .scene img { display: block; width: 100%; aspect-ratio: 16/9; object-fit: cover; background: var(--mist); }
+  .scene div { padding: 10px 14px 12px; }
+  .scene b { font-size: 16px; }
+  .scene small { color: var(--muted); font-size: 12px; letter-spacing: .06em; margin-left: 6px; }
+  .scene p { margin: 2px 0 0; color: var(--muted); font-size: 14px; }
+
+  /* do / don't */
+  .rule { display: flex; gap: 14px; align-items: flex-start; }
+  .rule .ic { flex: none; width: 44px; height: 44px; border-radius: 12px; background: var(--mist); color: var(--blue); display: flex; align-items: center; justify-content: center; }
+  .rule.warn .ic { background: var(--amber-bg); color: var(--amber); }
+
+  table { width: 100%; border-collapse: collapse; font-size: 15px; }
+  td { padding: 12px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  td:first-child { width: 38%; font-weight: 600; }
+  details { margin-top: 14px; border: 1px solid var(--line); border-radius: 14px; padding: 14px 18px; }
+  details summary { cursor: pointer; font-weight: 600; }
+  details ol { margin: 12px 0 0; padding-left: 22px; color: var(--ink); }
+  details li { margin-bottom: 6px; font-size: 15px; }
+
+  @media (max-width: 760px) { .diagram { grid-template-columns: 1fr; } header.top button { display: none; } }
+  @media print { nav.jump, header.top button { display: none; } section { break-inside: avoid; padding-top: 24px; } body { font-size: 12pt; } }
+</style>
+</head>
+<body>
+<div class="page">
+  <header class="top">
+    <img src="/brand/mark-blue.png" alt="">
+    <div><h1>คู่มือ Iconnex Live</h1><p>คุมกราฟิกไลฟ์ใน OBS จากมือถือหรือ iPad</p></div>
+    <button onclick="window.print()">พิมพ์ / PDF</button>
+  </header>
+
+  <nav class="jump" aria-label="ไปที่หัวข้อ">
+    <a href="#start">เริ่มใช้</a><a href="#panel">หน้าควบคุม</a><a href="#scenes">7 Scene</a><a href="#before">ก่อนไลฟ์</a><a href="#during">ระหว่างไลฟ์</a><a href="#help">ติดปัญหา</a>
+  </nav>
+
+  <!-- 1 -->
+  <section id="start">
+    <h2>เริ่มใช้ใน 3 ขั้น</h2>
+    <p class="sub">ทำครั้งเดียวต่อเครื่อง</p>
+    <div class="grid g3">
+      <div class="card step"><h3><span class="num">1</span>เปิดโปรแกรม</h3><p>ดับเบิลคลิก <span class="ui">IconnexLive.exe</span><br>เบราว์เซอร์จะเปิดหน้าควบคุมให้เอง</p></div>
+      <div class="card step"><h3><span class="num">2</span>เชื่อม OBS</h3><p>OBS → <span class="ui">Tools</span> → <span class="ui">WebSocket Server Settings</span> → คัดลอกรหัส แล้ววางในแท็บ <span class="ui">ตั้งค่า</span> → กด <span class="ui blue">ติดตั้ง Scene</span></p></div>
+      <div class="card step"><h3><span class="num">3</span>สแกน QR</h3><p>ใช้มือถือ/iPad ที่ต่อ <b>Wi‑Fi วงเดียวกับคอม</b> สแกน QR ในแท็บ <span class="ui">ตั้งค่า</span></p></div>
+    </div>
+    <div class="note">ครั้งแรก Windows อาจถาม 2 อย่าง: “Windows protected your PC” → <b>More info → Run anyway</b> · Firewall → <b>Allow</b> (ไม่งั้นมือถือต่อไม่ได้)</div>
+    <details>
+      <summary>ขั้นตอนละเอียด (กล้อง ไมค์ เพลงรอ)</summary>
+      <ol>
+        <li>แท็บ <span class="ui">ตั้งค่า</span> → การ์ด “กล้องและไมค์” → <span class="ui">โหลดรายการ</span></li>
+        <li>เลือกกล้อง จอที่จะแชร์ และไมค์ → <span class="ui blue">บันทึกอุปกรณ์</span> → <span class="ui blue">ติดตั้งใหม่ / ซ่อม Scene</span></li>
+        <li>เพลงรอ (ไม่บังคับ): วางไฟล์ mp3 ในโฟลเดอร์ <code>data/music</code> แล้วกดติดตั้งใหม่</li>
+        <li>ปิดโปรแกรมจาก <span class="ui">ตั้งค่า → โปรแกรม Iconnex Live → ปิดโปรแกรม Iconnex Live</span> ได้ โดย OBS จะยังทำงานต่อ</li>
+      </ol>
+    </details>
+  </section>
+
+  <!-- 2 -->
+  <section id="panel">
+    <h2>หน้าควบคุม</h2>
+    <p class="sub">ทุกอย่างที่ใช้ระหว่างไลฟ์อยู่ในหน้านี้</p>
+    <div class="diagram">
+      <svg viewBox="0 0 600 400" role="img" aria-label="ผังหน้าควบคุม พร้อมหมายเลข 1 ถึง 6">
+        <rect width="600" height="400" rx="16" fill="#0B0B0C"/>
+        <!-- top bar -->
+        <rect x="16" y="14" width="26" height="26" rx="13" fill="#0047AF"/>
+        <rect x="50" y="16" width="160" height="22" rx="11" fill="#1E1E21"/><rect x="52" y="18" width="52" height="18" rx="9" fill="#0047AF"/>
+        <rect x="444" y="14" width="140" height="26" rx="13" fill="#0047AF"/><text x="514" y="31" fill="#fff" font-size="11" text-anchor="middle" font-weight="600">เริ่มไลฟ์ · กดค้าง</text>
+        <!-- scenes -->
+        <rect x="16" y="54" width="370" height="206" rx="12" fill="#131315"/>
+        <g fill="#1E1E21">
+          <rect x="28" y="70" width="110" height="80" rx="10"/><rect x="146" y="70" width="110" height="80" rx="10" fill="#fff" stroke="#DC2626" stroke-width="2"/><rect x="264" y="70" width="110" height="80" rx="10"/>
+          <rect x="28" y="160" width="110" height="80" rx="10"/><rect x="146" y="160" width="110" height="80" rx="10"/><rect x="264" y="160" width="110" height="80" rx="10"/>
+        </g>
+        <rect x="200" y="78" width="48" height="14" rx="4" fill="#DC2626"/><text x="224" y="89" fill="#fff" font-size="9" text-anchor="middle" font-weight="700">ON AIR</text>
+        <!-- audio -->
+        <rect x="16" y="270" width="370" height="116" rx="12" fill="#131315"/>
+        <g fill="#1E1E21"><rect x="28" y="300" width="170" height="34" rx="8"/><rect x="206" y="300" width="170" height="34" rx="8"/><rect x="28" y="340" width="170" height="34" rx="8"/></g>
+        <g fill="#4C8DF6"><rect x="38" y="322" width="90" height="4" rx="2"/><rect x="216" y="322" width="60" height="4" rx="2"/></g>
+        <!-- right column -->
+        <rect x="400" y="54" width="184" height="104" rx="12" fill="#1E1E21"/><text x="492" y="110" fill="#6B6B70" font-size="11" text-anchor="middle">บนจอตอนนี้</text>
+        <rect x="400" y="166" width="184" height="30" rx="10" fill="none" stroke="#FBBF24" stroke-width="1.5"/><text x="492" y="185" fill="#FCD34D" font-size="11" text-anchor="middle" font-weight="600">Safe</text>
+        <rect x="400" y="204" width="184" height="182" rx="12" fill="#131315"/>
+        <rect x="410" y="214" width="164" height="22" rx="11" fill="#1E1E21"/><rect x="412" y="216" width="54" height="18" rx="9" fill="#0047AF"/>
+        <g fill="#1E1E21"><rect x="410" y="246" width="164" height="32" rx="8"/><rect x="410" y="284" width="164" height="32" rx="8" fill="#0047AF"/><rect x="410" y="322" width="164" height="32" rx="8"/></g>
+        <!-- callouts -->
+        <g font-size="15" font-weight="700" text-anchor="middle" fill="#fff">
+          <circle cx="430" cy="27" r="13" fill="#F59E0B"/><text x="430" y="32">1</text>
+          <circle cx="24" cy="62" r="13" fill="#F59E0B"/><text x="24" y="67">2</text>
+          <circle cx="400" cy="181" r="13" fill="#F59E0B"/><text x="400" y="186">3</text>
+          <circle cx="400" cy="212" r="13" fill="#F59E0B"/><text x="400" y="217">4</text>
+          <circle cx="24" cy="278" r="13" fill="#F59E0B"/><text x="24" y="283">5</text>
+          <circle cx="400" cy="62" r="13" fill="#F59E0B"/><text x="400" y="67">6</text>
+        </g>
+      </svg>
+      <ol class="legend">
+        <li><span class="num" style="background:#F59E0B">1</span><div><b>เริ่ม / จบไลฟ์</b><span class="t">กดค้าง 1.5 วินาที (กันกดพลาด)</span></div></li>
+        <li><span class="num" style="background:#F59E0B">2</span><div><b>Scene</b><span class="t">แตะ = ขึ้นจอทันที · การ์ดขาวขอบแดง = กำลังออกอากาศ</span></div></li>
+        <li><span class="num" style="background:#F59E0B">3</span><div><b>Safe (ฉุกเฉิน)</b><span class="t">ตัดไปหน้าพัก + ปิดไมค์ทั้งหมดทันที</span></div></li>
+        <li><span class="num" style="background:#F59E0B">4</span><div><b>ป้ายชื่อ · Overlay · ข้อความ</b><span class="t">แตะชื่อ = ขึ้นป้าย 8 วิ · เปิด/ปิดกราฟิกทีละชิ้น</span></div></li>
+        <li><span class="num" style="background:#F59E0B">5</span><div><b>Mixer</b><span class="t">ดูสัญญาณ L/R ปรับระดับเสียง และตั้งชื่อกับสีของแต่ละช่องจากตั้งค่าช่อง</span></div></li>
+        <li><span class="num" style="background:#F59E0B">6</span><div><b>บนจอตอนนี้</b><span class="t">ภาพเดียวกับที่คนดูเห็น</span></div></li>
+      </ol>
+    </div>
+  </section>
+
+  <!-- 3 -->
+  <section id="scenes">
+    <h2>7 Scene</h2>
+    <p class="sub">เลือกให้ตรงช่วงของไลฟ์</p>
+    <div class="grid g3">
+      <div class="scene"><img src="img/scene-starting.jpg" alt="ภาพหน้า เริ่มเร็วๆ นี้"><div><b>เริ่มเร็วๆ นี้</b><small>STARTING</small><p>ก่อนเริ่ม · นับถอยหลัง + เพลงรอ</p></div></div>
+      <div class="scene"><img src="img/scene-main.jpg" alt="ภาพหน้า หลัก"><div><b>หลัก</b><small>MAIN</small><p>กล้องเต็มจอ · ใช้เป็นหลัก</p></div></div>
+      <div class="scene"><img src="img/scene-talk.jpg" alt="ภาพหน้า สนทนา"><div><b>สนทนา</b><small>TALK</small><p>คุยกับแขก 1–3 คน</p></div></div>
+      <div class="scene"><img src="img/scene-presentation.jpg" alt="ภาพหน้า นำเสนอ"><div><b>นำเสนอ</b><small>PRESENTATION</small><p>แชร์จอ / สไลด์ + กล้องข้าง</p></div></div>
+      <div class="scene"><img src="img/scene-brb.jpg" alt="ภาพหน้า พักสักครู่"><div><b>พักสักครู่</b><small>BRB</small><p>พักกลางไลฟ์ · ไมค์ไม่ออก</p></div></div>
+      <div class="scene"><img src="img/scene-ending.jpg" alt="ภาพหน้า จบไลฟ์"><div><b>จบไลฟ์</b><small>ENDING</small><p>ขอบคุณ + Partner + QR</p></div></div>
+      <div class="scene"><img src="img/scene-waiting.jpg" alt="ภาพหน้ารอเริ่มรายการพร้อมสไลด์"><div><b>รอเริ่มรายการ</b><small>WAITING</small><p>เมื่อมีคลิป คลิปเล่นวนในกรอบใหญ่ด้านขวาและสไลด์อยู่ด้านซ้าย</p></div></div>
+    </div>
+    <div class="note">แก้สไลด์หรือเพิ่มคลิป MP4 / WebM ที่ <span class="ui">ข้อมูลไลฟ์ → สไลด์หน้ารอ</span> คลิปเล่นวนตามลำดับ เปิดและปรับเสียงได้จาก <span class="ui">Audio Mixer → เสียงคลิป Waiting</span></div>
+  </section>
+
+  <!-- 4 -->
+  <section id="before">
+    <h2>ก่อนไลฟ์ เตรียม 3 อย่าง</h2>
+    <p class="sub">ทำบนคอมจะพิมพ์ง่ายกว่า</p>
+    <div class="grid g3">
+      <div class="card"><h3><span class="num">1</span>ข้อมูลไลฟ์</h3><p>หัวข้อ · ผู้พูด · ข้อความวิ่ง · QR<br>ป้ายสีฟ้าข้างช่อง = ไปขึ้น Scene ไหน</p></div>
+      <div class="card"><h3><span class="num">2</span>Partner</h3><p>เพิ่มชื่อ + แตะกรอบเพื่ออัปโหลดโลโก้<br>ตั้ง <span class="ui blue">Main Partner</span> ได้ 1 ราย</p></div>
+      <div class="card"><h3><span class="num">3</span>เช็กก่อนไลฟ์</h3><p>แท็บ <span class="ui">ตั้งค่า</span> → ให้เป็นจุดเขียวทั้งหมด<br>Stream Key ตั้งใน OBS ตามปกติ</p></div>
+    </div>
+  </section>
+
+  <!-- 5 -->
+  <section id="during">
+    <h2>ระหว่างไลฟ์ จำแค่นี้</h2>
+    <p class="sub">&nbsp;</p>
+    <div class="grid g2">
+      <div class="card rule"><span class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span><div><h3>เริ่ม/จบไลฟ์ = กดค้าง</h3><p>ค้างจนแถบวิ่งเต็ม ปล่อยก่อน = ยกเลิก</p></div></div>
+      <div class="card rule"><span class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8"/></svg></span><div><h3>เปลี่ยน Scene = แตะครั้งเดียว</h3><p>อยากเตรียมก่อน: เปิด <span class="ui">Preview ก่อน</span> แล้วกด TAKE</p></div></div>
+      <div class="card rule"><span class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></span><div><h3>ป้ายชื่อ = แตะชื่อคน</h3><p>ขึ้นมุมล่างซ้าย แล้วซ่อนเองใน 8 วินาที</p></div></div>
+      <div class="card rule warn"><span class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span><div><h3>เกิดเหตุ = กด <span class="ui amber">Safe</span></h3><p>ตัดไปพัก + ปิดไมค์ · กดอีกครั้ง (หรือแตะ Scene) = กลับมา</p></div></div>
+    </div>
+    <div class="note">หน้าต่างดำของ IconnexLive ต้องเปิดค้างไว้ตลอดไลฟ์ — ปิด = กราฟิกหยุดอัปเดต</div>
+  </section>
+
+  <!-- 6 -->
+  <section id="help">
+    <h2>ติดปัญหา</h2>
+    <p class="sub">หาอาการ แล้วทำตามขวามือ</p>
+    <table>
+      <tr><td>มือถือสแกนแล้วเปิดไม่ขึ้น</td><td>ต่อ Wi‑Fi วงเดียวกับคอม · ลองเลือกวงเครือข่ายอื่นในการ์ด QR · เช็กว่ากด Allow ใน Firewall แล้ว</td></tr>
+      <tr><td>รหัสผ่าน OBS ไม่ถูกต้อง</td><td>คัดลอก Server Password จาก OBS ใหม่ แล้วกดบันทึกและเชื่อมต่อ</td></tr>
+      <tr><td>ต่อ OBS ไม่ได้</td><td>เปิด OBS ก่อน และติ๊ก Enable WebSocket server ไว้</td></tr>
+      <tr><td>กล้องจอดำ</td><td>เลือกกล้องใหม่ในตั้งค่า → ติดตั้งใหม่ · ปิด Zoom/LINE ที่ใช้กล้องอยู่</td></tr>
+      <tr><td>กราฟิกค้าง / ไม่อัปเดต</td><td>แท็บตั้งค่า → <span class="ui">รีเฟรชกราฟิกใน OBS</span></td></tr>
+      <tr><td>Scene ใน OBS เพี้ยน</td><td>แท็บตั้งค่า → <span class="ui blue">ติดตั้งใหม่ / ซ่อม Scene</span></td></tr>
+      <tr><td>มีคนอื่นคุมได้</td><td>แท็บตั้งค่า → <span class="ui">รีเซ็ต token</span> แล้วส่ง QR ใหม่เฉพาะทีม</td></tr>
+    </table>
+    <div class="note">ย้ายเครื่อง: ก๊อปทั้งโฟลเดอร์ IconnexLive ไปเครื่องใหม่ แล้วทำขั้นที่ 2 ใหม่ · อย่าส่งไฟล์ <code>data/station.json</code> ให้คนอื่น (มีรหัส OBS)</div>
+  </section>
+</div>
+</body>
+</html>

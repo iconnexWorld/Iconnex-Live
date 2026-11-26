@@ -1,0 +1,104 @@
+<title>Iconnex Live Scene Review</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap">
+<style>
+/* Layout: one review column — clip first, then each scene as a full-width still with what to check beside it */
+:root {
+  --bg: #F5F7FB; --surface: #FFFFFF; --fg: #0A1F44; --muted: #4A5B7A; --line: #DCE3EE; --brand: #0047AF; --brand-soft: #E6EEFA;
+  --font: 'Inter', 'IBM Plex Sans Thai', system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg: #0B0E14; --surface: #131823; --fg: #E8ECF4; --muted: #98A3B8; --line: #232B3A; --brand: #5B8FE0; --brand-soft: #17223A; color-scheme: dark } }
+:root[data-theme="dark"] { --bg: #0B0E14; --surface: #131823; --fg: #E8ECF4; --muted: #98A3B8; --line: #232B3A; --brand: #5B8FE0; --brand-soft: #17223A; color-scheme: dark }
+body { background: var(--bg); color: var(--fg); font-family: var(--font); line-height: 1.55; }
+.wrap { max-width: 1120px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 40px 64px; display: flex; flex-direction: column; gap: 40px; }
+header { display: flex; flex-direction: column; gap: 10px; }
+.eyebrow { font-size: 12px; font-weight: 600; letter-spacing: .16em; color: var(--brand); text-transform: uppercase; }
+h1 { margin: 0; font-size: clamp(26px, 4vw, 36px); line-height: 1.3; text-wrap: balance; }
+.lede { margin: 0; max-width: 68ch; color: var(--muted); font-size: 16px; }
+.meta { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip { font-size: 13px; padding: 4px 10px; border-radius: 6px; background: var(--brand-soft); color: var(--brand); font-weight: 500; }
+video, .shot img { display: block; width: 100%; height: auto; max-width: 100%; aspect-ratio: 16 / 9; border-radius: 10px; background: #2B3038; }
+.clip { display: flex; flex-direction: column; gap: 12px; }
+.clip p { margin: 0; color: var(--muted); font-size: 14px; }
+h2 { margin: 0; font-size: 20px; }
+.timeline { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; }
+.timeline li { padding: 10px 12px; border-radius: 8px; background: var(--surface); border: 1px solid var(--line); font-size: 13px; }
+.timeline b { display: block; font-variant-numeric: tabular-nums; color: var(--brand); font-size: 12px; }
+.scenes { display: flex; flex-direction: column; gap: 32px; }
+.shot { display: grid; grid-template-columns: minmax(0, 2.2fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+.shot .txt { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.shot h3 { margin: 0; font-size: 17px; }
+.shot .en { font-size: 13px; color: var(--muted); }
+.shot ul { margin: 0; padding-left: 18px; color: var(--muted); font-size: 14px; display: flex; flex-direction: column; gap: 4px; }
+.note { padding: 14px 16px; border-radius: 10px; background: var(--surface); border: 1px solid var(--line); color: var(--muted); font-size: 14px; }
+@media (max-width: 760px) { .shot { grid-template-columns: 1fr; } }
+</style>
+
+<div class="wrap">
+  <header>
+    <span class="eyebrow">Iconnex Live · OBS overlays</span>
+    <h1>ตัวอย่าง Scene สำหรับไลฟ์ Iconnex World</h1>
+    <p class="lede">ภาพและคลิปทั้งหมดเรนเดอร์จากกราฟิกจริงที่ใช้ใน OBS ขนาด 1920×1080 ช่องลายทางสีเทาคือตำแหน่งที่ภาพกล้องหรือจอแชร์จะแสดง ข้อมูลผู้พูดและ Partner เป็นข้อมูลตัวอย่าง (บริษัทสมมติ)</p>
+    <div class="meta"><span class="chip">6 Scene + Logo Wipe</span><span class="chip">1920×1080</span><span class="chip">ข้อมูลตัวอย่าง</span></div>
+  </header>
+
+  <section class="clip">
+    <h2>คลิปเดโม 43 วินาที</h2>
+    <video src="iconnex-live-demo.mp4" poster="poster.jpg" controls muted playsinline preload="metadata"></video>
+    <ol class="timeline">
+      <li><b>0:00</b>เริ่มเร็วๆ นี้ · นับถอยหลัง</li>
+      <li><b>0:06</b>Logo Wipe → หลัก · ป้ายชื่อขึ้น</li>
+      <li><b>0:13</b>ปิด/เปิด Ticker และแถบ Partner</li>
+      <li><b>0:21</b>สนทนา · ไฮไลต์ผู้พูด</li>
+      <li><b>0:27</b>นำเสนอ</li>
+      <li><b>0:31</b>พักสักครู่ · การ์ด Partner หมุน</li>
+      <li><b>0:38</b>จบไลฟ์</li>
+    </ol>
+  </section>
+
+  <section class="scenes">
+    <h2>ภาพแต่ละ Scene</h2>
+
+    <div class="shot"><img src="01-starting.jpg" alt="Scene เริ่มเร็วๆ นี้" loading="lazy">
+      <div class="txt"><h3>เริ่มเร็วๆ นี้</h3><span class="en">Starting Soon</span>
+        <ul><li>หัวข้อไลฟ์ + ตัวนับถอยหลัง (ตัวเลขหมุนทีละหลัก)</li><li>รายชื่อผู้ร่วมรายการ 3 คนแรก</li><li>ถ้ายังไม่กดนับ จะขึ้น “อีกสักครู่” แทนเลขค้าง</li></ul></div></div>
+
+    <div class="shot"><img src="02-main.jpg" alt="Scene หลัก" loading="lazy">
+      <div class="txt"><h3>หลัก</h3><span class="en">Main · กล้องเต็มจอ</span>
+        <ul><li>ป้ายชื่อผู้พูด ซ่อนเองตามเวลาที่ตั้ง</li><li>Promo QR มุมขวา</li><li>แถบล่าง: ข้อความอัปเดตทีละข้อความ + โลโก้ Partner</li></ul></div></div>
+
+    <div class="shot"><img src="10-main-clean.jpg" alt="Scene หลักแบบเรียบ" loading="lazy">
+      <div class="txt"><h3>หลัก · แบบเรียบ</h3><span class="en">ปิด Ticker และ QR</span>
+        <ul><li>เหลือโลโก้ช่อง ป้าย LIVE และแถบ Partner</li></ul></div></div>
+
+    <div class="shot"><img src="08-main-card.jpg" alt="Scene หลัก Partner แบบการ์ด" loading="lazy">
+      <div class="txt"><h3>หลัก · Partner แบบการ์ด</h3><span class="en">Partner mode: Card</span>
+        <ul><li>การ์ด Partner หมุนทีละราย มุมขวาล่าง</li><li>QR ขยับขึ้นไปอยู่เหนือการ์ด</li></ul></div></div>
+
+    <div class="shot"><img src="03-talk-2.jpg" alt="Scene สนทนา 2 ช่อง" loading="lazy">
+      <div class="txt"><h3>สนทนา · 2 ช่อง</h3><span class="en">Talk</span>
+        <ul><li>ผู้พูดที่มีกรอบอยู่แล้ว จะไฮไลต์ป้ายในกรอบแทนป้ายชื่อลอย</li><li>ช่องที่ยังไม่มีแขก ขึ้น “รอแขกเชื่อมต่อ”</li></ul></div></div>
+
+    <div class="shot"><img src="04-talk-3.jpg" alt="Scene สนทนา 3 ช่อง" loading="lazy">
+      <div class="txt"><h3>สนทนา · 3 ช่อง</h3><span class="en">Talk</span>
+        <ul><li>กรอบเล็กลงอัตโนมัติ ชื่อและตำแหน่งยังอ่านได้ครบ</li></ul></div></div>
+
+    <div class="shot"><img src="09-talk-1-card.jpg" alt="Scene สนทนา 1 ช่อง" loading="lazy">
+      <div class="txt"><h3>สนทนา · 1 ช่อง</h3><span class="en">Talk + Partner Card</span>
+        <ul><li>QR และการ์ด Partner ย้ายไปคอลัมน์ขวา ไม่ทับกรอบภาพ</li></ul></div></div>
+
+    <div class="shot"><img src="05-presentation.jpg" alt="Scene นำเสนอ" loading="lazy">
+      <div class="txt"><h3>นำเสนอ</h3><span class="en">Presentation · จอแชร์ + กล้อง</span>
+        <ul><li>ชื่อผู้พูดในคอลัมน์ขวา</li><li>หัวข้อย่อยใต้จอ เปลี่ยนได้ระหว่างไลฟ์</li><li>Partner แสดงเป็นแถบล่างเสมอ (คอลัมน์ขวาเต็มแล้ว)</li></ul></div></div>
+
+    <div class="shot"><img src="06-brb.jpg" alt="Scene พักสักครู่" loading="lazy">
+      <div class="txt"><h3>พักสักครู่</h3><span class="en">BRB</span>
+        <ul><li>ข้อความระหว่างพัก + นับถอยหลังกลับมา</li><li>การ์ด Partner หมุนทีละราย พร้อมชื่อ</li></ul></div></div>
+
+    <div class="shot"><img src="07-ending.jpg" alt="Scene จบไลฟ์" loading="lazy">
+      <div class="txt"><h3>จบไลฟ์</h3><span class="en">Ending</span>
+        <ul><li>ช่องทางติดตาม (Facebook, LINE OA, เว็บไซต์)</li><li>Main Partner + Partner ทั้งหมด + Promo QR</li></ul></div></div>
+  </section>
+
+  <p class="note">ช่องลายทางสีเทาแทนภาพกล้อง/จอแชร์ ส่วน Logo Wipe และ animation เข้า–ออกดูได้ในคลิปด้านบน</p>
+</div>

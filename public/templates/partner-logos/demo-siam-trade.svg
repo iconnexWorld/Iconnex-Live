@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 120" width="440" height="120">
+  <rect x="8" y="16" width="88" height="88" rx="18" fill="#B3261E"/>
+  <path d="M26 72 L52 72 L52 34 L72 60 L52 60" fill="none" stroke="#fff" stroke-width="7" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M22 84 Q38 76 52 84 T82 84" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round"/>
+  <text x="116" y="66" font-family="Segoe UI, Arial, sans-serif" font-size="44" font-weight="800" fill="#1B2A4A" letter-spacing="1">SIAM TRADE</text>
+  <text x="118" y="96" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="600" fill="#B3261E" letter-spacing="6">CO., LTD.</text>
+</svg>
