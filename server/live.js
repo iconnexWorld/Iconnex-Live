@@ -77,6 +77,15 @@ export class Live {
           console.warn('[obs] overlay refresh', e.message);
         }
       }
+      // Once per app start: bring OBS up to the saved device lists (new mic filters after an upgrade, etc.).
+      if (!this.devicesSynced && this.state.installed && !this.state.stream.active && !this.state.record.active) {
+        try {
+          await this.applyDevices();
+          this.devicesSynced = true;
+        } catch (e) {
+          console.warn('[obs] device sync', e.message);
+        }
+      }
     });
     obs.on('disconnected', () => {
       this._currentTransition = this._transitions = null;

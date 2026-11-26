@@ -720,9 +720,9 @@
     const onAir = L.stream.active || L.record.active;
     const can = L.installed && connected();
     const opts = (list, value, extra = []) => {
-      const all = [...extra, ...(list || [])];
+      const all = [...extra, ...(list || []).filter((x) => !extra.some((e) => e.id === x.id))];
       const missing = value && !all.some((x) => x.id === value);
-      return (value ? '' : '<option value="" selected>— เลือกอุปกรณ์ —</option>')
+      return (value ? '' : `<option value="" selected>${all.length ? '— เลือกอุปกรณ์ —' : 'ไม่พบอุปกรณ์ · ต่อแล้วกด “โหลดรายชื่ออุปกรณ์ใหม่”'}</option>`)
         + (missing ? `<option value="${esc(value)}" selected>อุปกรณ์เดิม (ตอนนี้ไม่พบ)</option>` : '')
         + all.map((x) => `<option value="${esc(x.id)}" ${x.id === value ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
     };
