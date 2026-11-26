@@ -116,6 +116,12 @@
 - ทดสอบใน OBS 33 จริงแล้ว: ซ่อม Scene ย้ายกล้องเข้า Scene ซ้อนถูก, ลำดับ layer จอแชร์ → กล้อง → overlay ถูก, mask ตัดวงกลมตรงกับวงแหวนขาวพอดี, สลับ full ↔ split ได้ (ใช้ color source ชั่วคราวแทนกล้องแล้วลบออกแล้ว เพราะเครื่องนี้ไม่มีกล้อง) · ยังไม่ทดสอบ: กล้องจริง, สลับรูปแบบขณะ Presentation ออกจอ (จะเห็นกระตุกสั้นๆ)
 - build ใหม่แล้วเป็น **0.3.0** (`dist/IconnexLive-0.3.0-windows.zip`, 40 MB) รวม Show Package + สไลด์เต็มจอ · smoke test: ต่อ OBS ได้, ส่งออก Show Package ได้ (ของจริงใน dist มีคลิปหน้ารอ ไฟล์ ~685 MB)
 
+## ข้อมูลทดสอบ (2026-11-26)
+
+- `dist/IconnexLive/data` ตอนนี้เป็นข้อมูลทดสอบ (นำเข้าผ่าน Show Package, ของเดิมสำรองใน `show-before-import-f52b5a53.json`): Partner สมมติ 6 ราย โลโก้จาก DiceBear shapes (CC0) + ชื่อ, คลิปหน้ารอ = คลิปเดิม 3 + Big Buck Bunny / Sintel 10 วิ (Blender, CC-BY, จาก test-videos.co.uk), แขก 2 คนลิงก์ไปคลิปเดียวกัน, เพลงรอ “Carefree” Kevin MacLeod (CC-BY 4.0) ใน `data/music`, สไลด์หน้ารอ 5 หน้า
+- ทดสอบแล้วเจอบั๊ก 2 ตัว แก้แล้ว: โลโก้ SVG ที่มีแค่ viewBox หายจากแถบ Partner หน้า Starting Soon (`.plogo img` ใช้ height แทน max-height) · Export ที่มีไฟล์ > 10 ไฟล์เตือน MaxListeners และค้างถ้าผู้ใช้ยกเลิกดาวน์โหลด (`send()` ใน show-package.js)
+- CSS ก๊อปเข้า `dist/IconnexLive/public` แล้ว แต่ exe ยังเป็นตัวก่อนแก้ show-package.js → build ใหม่ตอนปิด exe
+
 ## งานที่เหลือ (เรียงตามความสำคัญ)
 
 1. ทดสอบกับอุปกรณ์จริง: Safe mode, mute, มิเตอร์เสียง, Studio Mode/TAKE, อัดวิดีโอ (และสตรีมจริงเมื่อผู้ใช้พร้อม)

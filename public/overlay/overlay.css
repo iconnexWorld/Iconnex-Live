@@ -114,7 +114,8 @@ img { display: block; }
 .pbar .track .plogo.text { min-width: 0; }
 .pbar .track .div { flex: none; width: 1px; height: 32px; background: var(--line); }
 .plogo { flex: none; height: 52px; display: flex; align-items: center; justify-content: center; }
-.plogo img { max-height: 52px; max-width: 220px; object-fit: contain; }
+/* Height-driven so an SVG with only a viewBox (no width/height) still gets a width. */
+.plogo img { height: 100%; width: auto; max-width: 220px; object-fit: contain; }
 .plogo.text { min-width: 140px; padding: 0 18px; border-radius: 8px; background: var(--mist); font-size: 17px; font-weight: 600; color: var(--ink); }
 
 .ticker { height: var(--tick-h); background: var(--ink); color: #fff; }
@@ -267,13 +268,15 @@ img { display: block; }
 .ss-people .p span { font-size: 17px; opacity: .78; line-height: 1.45; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .ss-partners { left: 0; right: 0; bottom: 0; height: 150px; display: flex; align-items: center; gap: 40px; padding: 0 120px; background: #fff; color: var(--ink); }
+.ss-partners .label { flex: none; white-space: nowrap; }
 .ss-partners .label b { display: block; font-weight: 700; font-size: 14px; letter-spacing: .18em; color: var(--blue); }
 .ss-partners .label span { font-size: 15px; color: var(--muted); }
 .ss-partners .vr { width: 1px; height: 64px; background: var(--line); flex: none; }
 .ss-partners .logos { display: flex; align-items: center; gap: 48px; overflow: hidden; }
 .ss-partners .plogo { height: 72px; }
-.ss-partners .plogo img { max-height: 72px; max-width: 240px; }
-.ss-partners .plogo.main img { max-height: 88px; max-width: 300px; }
+.ss-partners .plogo img { max-width: 240px; }
+.ss-partners .plogo.main { height: 88px; }
+.ss-partners .plogo.main img { max-width: 300px; }
 .ss-partners .plogo.text { height: 64px; font-size: 20px; }
 
 .brb-main { left: 120px; top: 270px; width: 940px; display: flex; flex-direction: column; }

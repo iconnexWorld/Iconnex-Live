@@ -1,6 +1,7 @@
 // Show Package (.iconnex.zip): show.json plus the Partner logos and Waiting clips it uses.
 // station.json never goes in (ADR 0006). Plain "stored" zip, so any unzip tool can open it.
 import fs from 'node:fs';
+import { once } from 'node:events';
 import { mkdir, open, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -60,6 +61,17 @@ function header(e, stamp, central) {
   return Buffer.concat([b, e.name]);
 }
 
+/** Write with backpressure; stops if the viewer cancels the download. */
+async function send(res, chunk) {
+  if (!res.write(chunk)) {
+    const ac = new AbortController();
+    const wait = (event) => once(res, event, { signal: ac.signal }).catch(() => {});
+    await Promise.race([wait('drain'), wait('close')]);
+    ac.abort(); // drops the listener that did not fire
+  }
+  if (res.destroyed) throw new Error('ยกเลิกการดาวน์โหลด');
+}
+
 /** Stream the current show as a zip download. */
 export async function exportPackage(res, store) {
   const now = new Date();
@@ -94,9 +106,9 @@ export async function exportPackage(res, store) {
     'Content-Disposition': `attachment; filename="IconnexShow-${day}.iconnex.zip"`
   });
   for (const e of entries) {
-    if (!res.write(header(e, stamp, false))) await new Promise((r) => res.once('drain', r));
-    if (e.data) res.write(e.data);
-    else await pipeline(fs.createReadStream(e.file), res, { end: false });
+    await send(res, header(e, stamp, false));
+    if (e.data) await send(res, e.data);
+    else for await (const chunk of fs.createReadStream(e.file)) await send(res, chunk);
   }
   res.end(Buffer.concat([central, end]));
 }
