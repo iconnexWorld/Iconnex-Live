@@ -17,6 +17,7 @@ export const ROOT = process.env.IX_ROOT
 export const DATA_DIR = path.resolve(process.env.IX_DATA || path.join(ROOT, 'data'));
 export const PARTNER_DIR = path.join(DATA_DIR, 'partners');
 export const MUSIC_DIR = path.join(DATA_DIR, 'music');
+export const SCENE_MUSIC_DIR = path.join(DATA_DIR, 'scene-music');
 export const BRAND_DIR = path.join(DATA_DIR, 'brand');
 export const WAITING_DIR = path.join(DATA_DIR, 'waiting-clips');
 export const TEMPLATE_DIR = path.join(ROOT, 'public', 'templates');
@@ -44,12 +45,18 @@ const DEFAULT_SHOW = () => ({
     { id: newId(), name: 'พิธีกร', role: 'Iconnex World' }
   ],
   partners: [],
+  // Field shoots: event name + place (+ logo) sit in the LIVE badge; client card on Main and Talk.
+  event: { name: '', place: '', logo: '' },
+  // contact: free text from 0.4.0 builds, still shown when set.
+  client: { name: '', person: '', phone: '', line: '', website: '', logo: '', contact: '' },
   waitingClips: [],
   booth: { loop: [], inserts: [], sponsorId: '' },
+  rundown: { test: false, steps: [] },
+  sceneMusic: {},
   partnerMode: 'bar',
   partnerSpeed: 30,
   lowerThirdSeconds: 8,
-  overlays: { logo: true, badge: true, partner: true, ticker: false, qr: false },
+  overlays: { logo: true, badge: true, partner: true, ticker: false, qr: false, client: true, autoName: true },
   guests: [],
   talk: { count: 1, names: true, boxes: Array.from({ length: TALK_MAX }, () => ({ src: null, speakerId: null })) },
   activeCamera: null,
@@ -113,6 +120,7 @@ function backup(file, name) {
 
 export function removePartnerLogo(show, file) {
   if (!file || path.basename(file) !== file || show.partners.some((partner) => partner.logo === file)) return;
+  if (show.event?.logo === file || show.client?.logo === file) return;
   fs.rm(path.join(PARTNER_DIR, file), { force: true }, () => {});
 }
 

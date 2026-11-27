@@ -54,6 +54,8 @@ img { display: block; }
 .a-up { --a: ix-reveal-up; } .a-bar { --a: ix-bar-up; }
 
 #stage { --dock: 0px; --dock-bar: 0px; }
+.overlay-test-label { position: absolute; z-index: 999; inset: 24px auto auto 50%; transform: translateX(-50%); padding: 6px 16px; border: 1px solid #FBBF24; border-radius: 8px; background: #161616; color: #FDE68A; font-size: 25px; font-weight: 600; }
+.overlay-waiting-clock { position: absolute; z-index: 10; top: 67px; right: 120px; color: #fff; font-size: 36px; font-weight: 600; font-variant-numeric: tabular-nums; }
 /* One timing for everything that moves with the dock (slot heights + items riding on it). */
 #stage { --dock-t: .5s cubic-bezier(.2, .8, .2, 1); }
 .dock-follow { transition: bottom var(--dock-t); }
@@ -82,14 +84,39 @@ img { display: block; }
 .badge .sep { width: 1px; height: 24px; background: var(--line); }
 .badge .clock { padding: 0 16px; font-weight: 600; font-size: 19px; font-variant-numeric: tabular-nums; color: var(--muted); }
 .badge.flat { box-shadow: 0 2px 10px rgba(10,31,68,.08); }
-.badge .loc { max-width: 640px; padding: 0 18px; font-weight: 600; font-size: 19px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.badge .loc { max-width: 640px; padding: 0 18px; display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 19px; color: var(--muted); white-space: nowrap; overflow: hidden; }
+.badge .loc img { flex: none; height: 30px; max-width: 96px; object-fit: contain; }
+.badge .loc b { color: var(--ink); font-weight: 700; }
+.badge .loc i { font-style: normal; }
+.badge .loc b, .badge .loc span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+/* Client card (Main under the LIVE badge, Talk right column): logo + names, then contact rows. */
+.client { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 14px 18px; padding: 18px 22px; border-radius: 14px; background: #fff; box-shadow: 0 6px 24px rgba(0,0,0,.22); border-top: 5px solid var(--blue); }
+.client-logo { width: 104px; height: 80px; display: flex; align-items: center; justify-content: center; }
+.client-logo img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.client-text { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.client-text small { font-size: 14px; font-weight: 700; letter-spacing: .1em; color: var(--blue); }
+.client-text b { font-size: 28px; font-weight: 700; color: var(--ink); line-height: 1.2; overflow-wrap: anywhere; }
+.client-text .person { font-size: 20px; font-weight: 600; color: var(--ink); }
+.client-rows { grid-column: 1 / -1; list-style: none; margin: 0; padding: 12px 0 0; border-top: 1px solid #E3E8F0; display: grid; gap: 6px; }
+.client-rows li { display: flex; align-items: baseline; gap: 12px; font-size: 20px; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.client-rows em { flex: none; width: 52px; font-style: normal; font-size: 14px; font-weight: 700; letter-spacing: .06em; color: var(--blue); }
+.client.sm { grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 14px 16px; box-shadow: 0 2px 10px rgba(10,31,68,.08); }
+.client.sm .client-logo { width: auto; height: 44px; justify-content: flex-start; }
+/* Talk column: the QR starts 284px below the card's top, so the label goes. */
+.client.sm .client-text small { display: none; }
+.client.sm .client-text b { font-size: 22px; }
+.client.sm .client-text .person { font-size: 17px; }
+.client.sm .client-rows { padding-top: 10px; gap: 4px; }
+.client.sm .client-rows li { font-size: 16px; gap: 8px; }
+.client.sm .client-rows em { width: 40px; font-size: 12px; }
 
 /* Booth deck scenes (scene=booth): insert caption, loop corner mark. */
 .booth-mark { left: auto; top: auto; right: 48px; bottom: 48px; height: 56px; gap: 12px; padding: 0 9px 0 10px; border-radius: 10px; box-shadow: none; }
 .booth-mark .mark { width: 40px; height: 40px; }
 .booth-mark .word { height: 18px; width: 162px; }
 .booth-mark .booth-sponsor { width: 108px; height: 36px; padding: 4px 8px; border-radius: 5px; }
-.booth-caption { left: 48px; bottom: 48px; width: 560px; border-radius: 12px; overflow: hidden; background: #fff; box-shadow: 0 10px 36px rgba(0,0,0,.3); }
+.booth-caption { left: 48px; top: 132px; width: 560px; border-radius: 12px; overflow: hidden; background: #fff; box-shadow: 0 10px 36px rgba(0,0,0,.3); }
 .booth-caption .row { display: flex; align-items: center; gap: 20px; padding: 16px 24px 14px; }
 .booth-caption b { flex: none; font-size: 16px; color: var(--blue); }
 .booth-caption .name { flex: 1; min-width: 0; font-size: 24px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -210,6 +237,9 @@ img { display: block; }
 /* Talk: the header leaves room on the right for the LIVE badge region. */
 .header { right: 310px; }
 .talk-badge { right: 80px; top: 50px; }
+/* An event name in the Talk badge needs more room: the header topic gives way. */
+.talk-badge .loc { max-width: 540px; }
+#stage:has(.talk-badge .loc) .header { right: 780px; }
 
 /* ---------- Presentation ---------- */
 .pres-side { left: 1440px; top: 40px; width: 440px; }

@@ -112,3 +112,18 @@ export function resolveLayout(show, station) {
     names: talk.names !== false
   };
 }
+
+// Mic → speaker: a linked speaker counts as speaking while their unmuted mic peaks above
+// SPEAK_DB, and for SPEAK_HOLD ms after, so short pauses between words don't flicker the name.
+export const SPEAK_DB = -35;
+export const SPEAK_HOLD = 2000;
+/** `heard` (speakerId → last loud ms) is updated in place. Returns speaking ids, mic order. */
+export function speakingNow(mics, levels, mutedInputs, heard, now) {
+  const out = [];
+  for (const m of mics) {
+    if (!m.speakerId) continue;
+    if (!mutedInputs.has(m.obs) && Math.max(-100, ...(levels[m.obs] || [])) > SPEAK_DB) heard[m.speakerId] = now;
+    if (now - (heard[m.speakerId] ?? -Infinity) < SPEAK_HOLD && !out.includes(m.speakerId)) out.push(m.speakerId);
+  }
+  return out;
+}

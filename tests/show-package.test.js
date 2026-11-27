@@ -8,7 +8,7 @@ import { pipeline } from 'node:stream/promises';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ix-pkg-'));
 process.env.IX_DATA = dir;
-const { Store, PARTNER_DIR, WAITING_DIR } = await import('../server/store.js');
+const { Store, PARTNER_DIR, WAITING_DIR, SCENE_MUSIC_DIR } = await import('../server/store.js');
 const { exportPackage, importPackage, readZip } = await import('../server/show-package.js');
 
 const CLIP = '0f8fad5b-d9cb-469f-a165-70867728950e.mp4';
@@ -90,6 +90,24 @@ test('a recording started during import keeps the current show and removes stage
   assert.equal(store.show.info.topic, 'รายการที่กำลังอัด');
   assert.equal(store.show.partners.length, 0);
   assert.equal(fs.existsSync(logo), false);
+});
+
+test('package stores shared scene music once and restores the silent slot', async () => {
+  const store = new Store();
+  const file = '0f8fad5b-d9cb-469f-a165-70867728950e.wav';
+  const media = path.join(SCENE_MUSIC_DIR, file);
+  const zip = path.join(dir, 'music.zip');
+  const track = { file, name: 'เพลงพัก.wav' };
+  fs.mkdirSync(SCENE_MUSIC_DIR, { recursive: true });
+  fs.writeFileSync(media, 'RIFF0000WAVE');
+  store.show.sceneMusic = { brb: track, ending: track, waiting: null };
+  await exportTo(store, zip);
+  assert.deepEqual((await readZip(zip)).filter(({ name }) => name.startsWith('scene-music/')).map(({ name }) => name), ['scene-music/' + file]);
+  fs.rmSync(media);
+  store.show.sceneMusic = {};
+  await importPackage(upload(zip), store);
+  assert.deepEqual(store.show.sceneMusic, { brb: track, ending: track, waiting: null });
+  assert.equal(fs.readFileSync(media, 'utf8'), 'RIFF0000WAVE');
 });
 
 test.after(() => fs.rmSync(dir, { recursive: true, force: true }));

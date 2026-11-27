@@ -8,8 +8,9 @@ import zlib from 'node:zlib';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { randomUUID } from 'node:crypto';
-import { DATA_DIR, PARTNER_DIR, WAITING_DIR } from './store.js';
+import { DATA_DIR, PARTNER_DIR, WAITING_DIR, SCENE_MUSIC_DIR } from './store.js';
 import { FILE as CLIP_FILE } from './waiting-clip.js';
+import { MAX_MUSIC_BYTES, musicTooLarge, sceneMusicTracks } from './scene-music.js';
 
 const MANIFEST = 'iconnex.json';
 const LOGO_FILE = /^[\w.-]+\.(png|jpg|webp|svg)$/i;
@@ -36,14 +37,20 @@ async function fileCrc(file) {
   return crc;
 }
 
+// Everything that can carry an uploaded logo (all stored in PARTNER_DIR).
+const logoOwners = (show) => [...(show.partners || []), show.event, show.client].filter((o) => o && typeof o === 'object' && !Array.isArray(o));
+
 /** Files on disk that the show points at: [zip name, absolute path]. Template demo logos are skipped (every install has them). */
 function mediaOf(show) {
   const out = new Map();
-  for (const p of show.partners || []) {
+  for (const p of logoOwners(show)) {
     if (typeof p.logo === 'string' && LOGO_FILE.test(p.logo)) out.set(`partners/${p.logo}`, path.join(PARTNER_DIR, p.logo));
   }
   for (const c of show.waitingClips || []) {
     if (typeof c.file === 'string' && CLIP_FILE.test(c.file)) out.set(`waiting-clips/${c.file}`, path.join(WAITING_DIR, c.file));
+  }
+  for (const item of Object.values(sceneMusicTracks(show.sceneMusic))) {
+    if (item) out.set('scene-music/' + item.file, path.join(SCENE_MUSIC_DIR, item.file));
   }
   return [...out].filter(([, file]) => fs.existsSync(file));
 }
@@ -221,18 +228,23 @@ export async function importPackage(req, store, beforeCommit = () => {}) {
     }
     const moves = [];
     const wanted = [
-      ...(show.partners || []).map((p) => typeof p.logo === 'string' && LOGO_FILE.test(p.logo) && [`partners/${p.logo}`, path.join(PARTNER_DIR, p.logo)]),
+      ...logoOwners(show).map((p) => typeof p.logo === 'string' && LOGO_FILE.test(p.logo) && [`partners/${p.logo}`, path.join(PARTNER_DIR, p.logo)]),
       ...(show.waitingClips || []).map((c) => typeof c.file === 'string' && CLIP_FILE.test(c.file) && [`waiting-clips/${c.file}`, path.join(WAITING_DIR, c.file)])
     ].filter(Boolean);
+    show.sceneMusic = sceneMusicTracks(show.sceneMusic);
+    const music = new Set(Object.values(show.sceneMusic).filter(Boolean).map(({ file }) => file));
+    for (const file of music) wanted.push(['scene-music/' + file, path.join(SCENE_MUSIC_DIR, file)]);
     for (const [name, target] of wanted) {
       const e = byName.get(name);
       if (!e || fs.existsSync(target)) continue;
+      if (name.startsWith('scene-music/') && e.size > MAX_MUSIC_BYTES) throw musicTooLarge();
       const temp = path.join(staging, randomUUID());
       await pipeline(...entryStream(zip, e), fs.createWriteStream(temp, { flags: 'wx' }));
       moves.push([temp, target]);
     }
     beforeCommit();
     await mkdir(WAITING_DIR, { recursive: true });
+    if (music.size) await mkdir(SCENE_MUSIC_DIR, { recursive: true });
     for (const [temp, target] of moves) {
       await rename(temp, target);
       installedFiles.push(target);
@@ -240,8 +252,11 @@ export async function importPackage(req, store, beforeCommit = () => {}) {
 
     // Drop what neither came in the package nor was already here, so nothing on screen points at a missing file.
     if (show.waitingClips) show.waitingClips = show.waitingClips.filter((c) => typeof c.file === 'string' && CLIP_FILE.test(c.file) && fs.existsSync(path.join(WAITING_DIR, c.file)));
-    for (const p of show.partners || []) {
+    for (const p of logoOwners(show)) {
       if (typeof p.logo === 'string' && !/^demo-[a-z-]+\.svg$/.test(p.logo) && !(LOGO_FILE.test(p.logo) && fs.existsSync(path.join(PARTNER_DIR, p.logo)))) p.logo = null;
+    }
+    for (const [slot, track] of Object.entries(show.sceneMusic)) {
+      if (track && !fs.existsSync(path.join(SCENE_MUSIC_DIR, track.file))) show.sceneMusic[slot] = null;
     }
     beforeCommit();
     store.replaceShow(show, 'import');

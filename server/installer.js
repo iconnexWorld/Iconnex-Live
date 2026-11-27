@@ -3,7 +3,7 @@
 // Never touches other scene collections (ADR 0002).
 import fs from 'node:fs';
 import path from 'node:path';
-import { COLLECTION, SCENES, SRC, CANVAS, talkFrames, PRESENTATION, PRES_FULL, PRES_CAM_SCENE, inner, sceneByObsName, BOOTH_DECKS, BOOTH_OVERLAY } from './scenes.js';
+import { COLLECTION, SCENES, SRC, CANVAS, talkFrames, PRESENTATION, PRES_FULL, PRES_CAM_SCENE, inner, sceneByObsName, BOOTH_DECKS, BOOTH_OVERLAY, MUSIC_SLOTS } from './scenes.js';
 import { MANAGED_INPUT } from './devices.js';
 import { DATA_DIR } from './store.js';
 import { circleMaskPng } from './png.js';
@@ -257,12 +257,7 @@ export class Installer {
     await this.syncDevices(ctx, existing, fullRepair);
 
     const automatic = scenes.filter(({ obs }) => !this.isManual(obs));
-    const musicScenes = automatic.filter(({ id }) => ['starting', 'brb', 'waiting'].includes(id)).map(({ obs }) => obs);
-    if (ctx.musicFile && musicScenes.length) {
-      log('ใส่เพลงรอ');
-      const media = await this.kind('media');
-      await this.ensureInput(SRC.music, media, { local_file: ctx.musicFile, looping: true, restart_on_activate: true, close_when_inactive: true, is_local_file: true }, musicScenes, existing);
-    }
+    await this.syncSceneMusic(ctx, scenes, existing);
 
     if (!automatic.length) return;
     log('ใส่ Overlay');
@@ -274,6 +269,60 @@ export class Installer {
   restoreScene(scene, ctx) {
     const scoped = new Installer(this.obs, (id) => id !== scene.id);
     return scoped.configureScenes(ctx, [scene], false);
+  }
+
+  async syncSceneMusic(ctx, scenes, existing) {
+    if (!scenes) {
+      const { scenes: available } = await this.obs.call('GetSceneList');
+      const names = new Set(available.map(({ sceneName }) => sceneName));
+      scenes = SCENES.filter(({ obs }) => names.has(obs));
+    }
+    existing ??= await this.inputNames();
+    const selected = ctx.sceneMusic || {};
+    const toggle = async (sceneName, sceneItemId, sceneItemEnabled) => {
+      if (sceneItemId == null) return;
+      const args = { sceneName, sceneItemId };
+      const current = await this.obs.call('GetSceneItemEnabled', args);
+      if (current.sceneItemEnabled !== sceneItemEnabled) {
+        await this.obs.call('SetSceneItemEnabled', { ...args, sceneItemEnabled });
+      }
+    };
+    const ensure = async (input, file, loop, names) => {
+      if (!file || !names.length) return;
+      const kind = await this.kind('media');
+      if (existing.has(input) && existing.get(input) !== kind) throw new Error(input + ' ต้องเป็น Media Source');
+      const isLocal = !/^http(s)?:\/\//i.test(file);
+      const settings = {
+        is_local_file: isLocal, local_file: isLocal ? file : '', input: isLocal ? '' : file,
+        looping: loop, restart_on_activate: true, close_when_inactive: true
+      };
+      const old = existing.has(input) ? (await this.obs.call('GetInputSettings', { inputName: input })).inputSettings : null;
+      const same = old && Object.entries(settings).every(([key, value]) => (old[key] ?? '') === value);
+      const ids = await this.ensureInput(input, kind, same ? null : settings, names, existing);
+      await Promise.all(names.map(name => toggle(name, ids[name], true)));
+    };
+
+    const groups = Object.entries(MUSIC_SLOTS).map(([slot, config]) => ({
+      slot, config, names: scenes.filter(({ id }) => config.scenes.includes(id)).map(({ obs }) => obs)
+    })).filter(({ names }) => names.length);
+    const legacyGroups = groups.filter(({ slot }) => slot !== 'ending');
+    const legacyNames = legacyGroups.filter(({ slot }) => !Object.hasOwn(selected, slot))
+      .flatMap(({ names }) => names.filter(name => !this.isManual(name)));
+    await ensure(SRC.music, ctx.musicFile, true, legacyNames);
+
+    for (const { slot, config, names } of groups) {
+      if (slot !== 'ending' && existing.has(SRC.music)) {
+        for (const name of names) {
+          if (legacyNames.includes(name) && ctx.musicFile) continue;
+          if (this.isManual(name) && !Object.hasOwn(selected, slot)) continue;
+          await toggle(name, await this.itemId(name, SRC.music), false);
+        }
+      }
+      if (selected[slot]) await ensure(config.input, selected[slot], config.loop, names);
+      else if (existing.has(config.input)) {
+        for (const name of names) await toggle(name, await this.itemId(name, config.input), false);
+      }
+    }
   }
 
   // OBS 33 answers RemoveInput with success but keeps an input that scenes still use
@@ -343,6 +392,19 @@ export class Installer {
     return out;
   }
 
+  /** Whether the camera's device lists the chosen resolution. True when it can't tell yet
+   *  (another device is still set on the input, or OBS gives no list). */
+  async hasResolution(inputName, settings) {
+    const { inputSettings } = await this.obs.call('GetInputSettings', { inputName });
+    if (inputSettings.video_device_id !== settings.video_device_id) return true;
+    try {
+      const { propertyItems } = await this.obs.call('GetInputPropertiesListPropertyItems', { inputName, propertyName: 'resolution' });
+      return !propertyItems.length || propertyItems.some((p) => p.itemValue === settings.resolution);
+    } catch {
+      return true;
+    }
+  }
+
   /** Like ensureInput, but leaves a running device alone when nothing changed
    *  (re-applying DirectShow settings restarts the camera), and puts new items under the graphics. */
   async ensureDevice(name, kind, settings, sceneNames, existing, createSettings = settings) {
@@ -396,7 +458,15 @@ export class Installer {
     if (!this.isManual(SCENE.presentation)) await this.ensurePresCamScene(cameras);
     if (cameras.length && cameraScenes.length) {
       const kind = await this.kind('video');
-      for (const cam of cameras) await this.ensureDevice(cam.obs, kind, this.deviceSettings('camera', cam, kind), cameraScenes, existing);
+      for (const cam of cameras) {
+        const settings = this.deviceSettings('camera', cam, kind);
+        // A size the camera can't give shows black (Sony Imaging Edge Webcam only does 1024x576): fall back to auto.
+        if (settings.res_type === 1 && existing.has(cam.obs) && !(await this.hasResolution(cam.obs, settings))) settings.res_type = 0;
+        await this.ensureDevice(cam.obs, kind, settings, cameraScenes, existing);
+        if (settings.res_type === 1 && !(await this.hasResolution(cam.obs, settings))) {
+          await this.obs.call('SetInputSettings', { inputName: cam.obs, inputSettings: { res_type: 0 }, overlay: true });
+        }
+      }
     }
     if (screens.length && !this.isManual(SCENE.presentation)) {
       const kind = await this.kind('screen');

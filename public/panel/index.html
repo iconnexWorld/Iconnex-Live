@@ -47,8 +47,10 @@
   </header>
 
   <div id="banner"></div>
+  <div id="testDataNotice"></div>
+  <div id="rehearsal"></div>
 
-  <nav class="more-nav seg" id="moreNav"></nav>
+  <nav class="phone-modes seg" id="phoneModes" aria-label="เครื่องมือควบคุมสด"></nav>
 
   <main class="views">
     <section class="view view-live">
@@ -78,15 +80,43 @@
       </div>
     </section>
 
+    <section class="view view-setup" id="viewSetup" aria-label="ตั้งค่ารายการ"></section>
     <section class="view view-info card-pair" id="viewInfo"></section>
+    <section class="view view-rundown" id="viewRundown">
+      <div id="rundownEditor"></div>
+      <div class="card scene-music-card">
+        <h2>เพลงประจำฉาก</h2>
+        <div id="sceneMusicSlots"></div>
+        <audio id="sceneMusicPreview" controls preload="none" hidden aria-label="ฟังตัวอย่างเพลง"></audio>
+      </div>
+    </section>
     <section class="view view-partner" id="viewPartner"></section>
     <section class="view view-settings" id="viewSettings"></section>
   </main>
 
-  <div class="phone-safe" id="phoneSafe"></div>
-  <nav class="phone-nav seg" id="phoneNav"></nav>
+  <div class="phone-dock">
+    <div class="phone-safe" id="phoneSafe"></div>
+    <nav class="phone-nav" id="phoneNav" aria-label="เมนูหลัก"></nav>
+  </div>
   <div class="toast" id="toast" hidden></div>
 </div>
+
+<dialog id="clipRangeDialog" class="clip-range-dialog" aria-labelledby="clipRangeTitle">
+  <form id="clipRangeForm">
+    <header><h2 id="clipRangeTitle">เลือกช่วงคลิป</h2><button class="btn ghost" type="button" data-act="rundownTrimClose">ปิด</button></header>
+    <p id="clipRangeName" class="muted"></p>
+    <video id="clipRangePreview" controls muted playsinline preload="metadata" aria-label="ตัวอย่างคลิป"></video>
+    <div class="clip-range-fields">
+      <label class="field"><span>เริ่มที่</span><input name="start" placeholder="00:00" aria-describedby="clipRangeHelp"></label>
+      <label class="field"><span>จบที่</span><input name="end" placeholder="จนจบคลิป" aria-describedby="clipRangeHelp"></label>
+      <button class="btn ghost" type="button" data-act="rundownTrimSet" data-v="start">ใช้เวลานี้เป็นจุดเริ่ม</button>
+      <button class="btn ghost" type="button" data-act="rundownTrimSet" data-v="end">ใช้เวลานี้เป็นจุดจบ</button>
+    </div>
+    <p id="clipRangeHelp" class="muted">กรอกเป็นวินาทีหรือ นาที:วินาที เว้นเวลาจบไว้เพื่อเล่นจนจบคลิป</p>
+    <p id="clipRangeError" role="alert" hidden></p>
+    <footer><button class="btn" type="submit">ใช้ช่วงนี้</button></footer>
+  </form>
+</dialog>
 
 <script src="/shared/wipe.js"></script>
 <script src="panel.js"></script>

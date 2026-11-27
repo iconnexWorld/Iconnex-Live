@@ -5,16 +5,19 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isIP } from 'node:net';
 import { timingSafeEqual, createHash } from 'node:crypto';
-import { exec } from 'node:child_process';
+import { exec, spawn } from 'node:child_process';
 import QRCode from 'qrcode';
-import { Store, ROOT, BRAND_DIR, PARTNER_DIR, TEMPLATE_DIR, newId, removePartnerLogo } from './store.js';
+import { Store, ROOT, BRAND_DIR, PARTNER_DIR, TEMPLATE_DIR, SCENE_MUSIC_DIR, newId, removePartnerLogo } from './store.js';
 import { ObsClient } from './obs.js';
 import { Hub } from './hub.js';
 import { Live } from './live.js';
 import { lanAddresses, isLocalHost } from './net.js';
 import { acceptWebSocket } from './ws.js';
-import { removeWaitingClip, serveWaitingClip, uploadWaitingClip } from './waiting-clip.js';
+import { IMPORT_DIR, importWaitingClips, removeWaitingClip, serveWaitingClip, uploadWaitingClip } from './waiting-clip.js';
 import { exportPackage, importPackage } from './show-package.js';
+import { MUSIC_SLOTS } from './scenes.js';
+import { MUSIC_FILE, MUSIC_TYPES, sceneMusicTracks, uploadSceneMusic } from './scene-music.js';
+import { serveMediaFile } from './media-file.js';
 
 const PUBLIC = path.join(ROOT, 'public');
 // Portable build ships fonts in public/fonts; dev reads them from node_modules.
@@ -40,6 +43,7 @@ function overlayBase() {
   return `http://${host}:${port}`;
 }
 const urls = {
+  music: (file) => overlayBase() + '/media/scene-music/' + encodeURIComponent(file) + '?k=' + store.station.overlayKey,
   overlay: (sceneId) => `${overlayBase()}/overlay/?scene=${sceneId}&k=${store.station.overlayKey}`,
   transition: () => `${overlayBase()}/overlay/?scene=transition&k=${store.station.overlayKey}`,
   clip: (file) => `${overlayBase()}/media/waiting/${encodeURIComponent(file)}?k=${store.station.overlayKey}`
@@ -198,6 +202,16 @@ async function handle(req, res) {
     if (await serveWaitingClip(req, res, store.show.waitingClips, p.slice('/media/waiting/'.length))) return;
   }
 
+  if (p.startsWith('/media/scene-music/') && ['GET', 'HEAD'].includes(req.method)) {
+    if (!isPanel && !isOverlay) return sendJson(res, 401, { error: 'unauthorized' });
+    const file = p.slice('/media/scene-music/'.length);
+    const saved = MUSIC_FILE.test(file) && Object.values(sceneMusicTracks(store.show.sceneMusic)).some(track => track?.file === file);
+    const location = saved ? path.join(SCENE_MUSIC_DIR, file) : file === 'legacy' && isPanel ? store.musicFile() : null;
+    const mime = location && MUSIC_TYPES[path.extname(location).slice(1).toLowerCase()];
+    if (mime && await serveMediaFile(req, res, location, mime)) return;
+    return sendJson(res, 404, { error: 'ไม่พบไฟล์เพลง' });
+  }
+
   if (p === '/qr.svg') {
     if (!isPanel && !isOverlay) return sendJson(res, 401, { error: 'unauthorized' });
     const text = (url.searchParams.get('text') || '').slice(0, 1000);
@@ -238,7 +252,7 @@ async function handle(req, res) {
     if (p === '/api/action' && req.method === 'POST') {
       const action = await readJson(req);
       if (typeof action?.type !== 'string') return sendJson(res, 400, { error: 'คำสั่งไม่ถูกต้อง' });
-      if (importingShow && (action.type === 'loadDemoShow' || (action.on && ['stream', 'record'].includes(action.type)))) {
+      if (importingShow && (['loadDemoShow', 'rehearsalAuto', 'rundownStart'].includes(action.type) || (action.on && ['stream', 'record'].includes(action.type)))) {
         return sendJson(res, 409, { error: 'รอให้นำเข้า Show Package เสร็จก่อน' });
       }
       const result = await live.action(action);
@@ -247,12 +261,50 @@ async function handle(req, res) {
       if (typeof result?.sourceHidden === 'boolean') data.sourceHidden = result.sourceHidden;
       return sendJson(res, 200, data);
     }
+    if (p === '/api/waiting-clip/import' && req.method === 'POST') {
+      if (importingShow) return sendJson(res, 409, { error: 'รอให้นำเข้า Show Package เสร็จก่อน' });
+      activeUploads++;
+      let result;
+      try { result = await importWaitingClips(store, url.searchParams.get('use') !== 'booth'); }
+      finally { activeUploads--; }
+      hub.changed();
+      return sendJson(res, 200, { ok: true, ...result, folder: IMPORT_DIR });
+    }
+    if (p === '/api/waiting-clip/import-folder' && req.method === 'POST') {
+      fs.mkdirSync(IMPORT_DIR, { recursive: true });
+      const opener = process.platform === 'win32' ? 'explorer.exe' : process.platform === 'darwin' ? 'open' : 'xdg-open';
+      spawn(opener, [IMPORT_DIR], { detached: true, stdio: 'ignore' }).on('error', () => {}).unref();
+      return sendJson(res, 200, { ok: true, folder: IMPORT_DIR });
+    }
     if (p === '/api/waiting-clip' && req.method === 'PUT') {
       activeUploads++;
       try { await uploadWaitingClip(req, store, url.searchParams.get('use') !== 'booth'); }
       finally { activeUploads--; }
       hub.changed();
       return sendJson(res, 200, { ok: true });
+    }
+    const musicSlot = /^\/api\/scene-music\/([a-z]+)$/.exec(p)?.[1];
+    const assignAllMusic = musicSlot === 'all' && req.method === 'PUT';
+    if (assignAllMusic || (musicSlot && Object.hasOwn(MUSIC_SLOTS, musicSlot) && ['PUT', 'DELETE'].includes(req.method))) {
+      if (importingShow || live.state.install.running) {
+        req.resume();
+        return sendJson(res, 409, { error: 'รอให้นำเข้า Show Package หรือติดตั้ง Scene เสร็จก่อนเปลี่ยนเพลง' });
+      }
+      const targetShow = store.show;
+      let track;
+      activeUploads++;
+      try {
+        track = req.method === 'PUT' ? await uploadSceneMusic(req) : null;
+        if (importingShow) throw Object.assign(new Error('กำลังนำเข้า Show Package'), { statusCode: 409 });
+        const slots = assignAllMusic ? Object.keys(MUSIC_SLOTS) : [musicSlot];
+        const warning = await live.setSceneMusic(slots, track, targetShow);
+        return sendJson(res, 200, { ok: true, warning });
+      } catch (error) {
+        if (track) await fs.promises.rm(path.join(SCENE_MUSIC_DIR, track.file), { force: true }).catch(() => {});
+        throw error;
+      } finally {
+        activeUploads--;
+      }
     }
     if (p === '/api/show-package' && req.method === 'GET') return await exportPackage(res, store);
     if (p === '/api/show-package' && req.method === 'PUT') {
@@ -345,17 +397,19 @@ async function handle(req, res) {
       res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store' });
       return res.end(buf);
     }
-    const logo = p.match(/^\/api\/partners\/([\w-]+)\/logo$/);
+    // Partner, event and client logos all live in PARTNER_DIR and are served from /media/partners/.
+    const logo = p.match(/^\/api\/(?:partners\/([\w-]+)|(event|client))\/logo$/);
     if (logo && req.method === 'POST') {
-      if (!store.show.partners.some((x) => x.id === logo[1])) return sendJson(res, 404, { error: 'ไม่พบ Partner' });
+      const owner = () => (logo[2] ? store.show[logo[2]] : store.show.partners.find((x) => x.id === logo[1]));
+      if (!owner()) return sendJson(res, 404, { error: 'ไม่พบ Partner' });
       const ext = IMAGE_EXT[(req.headers['content-type'] || '').split(';')[0]];
       if (!ext) return sendJson(res, 415, { error: 'รองรับ PNG, JPG, WEBP, SVG' });
       const buf = await readBody(req, 5 * 1024 * 1024);
-      const partner = store.show.partners.find((x) => x.id === logo[1]);
+      const partner = owner();
       if (!partner) return sendJson(res, 404, { error: 'ไม่พบ Partner' });
       if (!validLogo(buf, ext)) return sendJson(res, 400, { error: 'ไฟล์โลโก้ไม่ตรงกับชนิดรูปภาพ' });
       const previous = partner.logo;
-      const file = `${partner.id}-${Date.now()}-${newId()}${ext}`;
+      const file = `${logo[2] || partner.id}-${Date.now()}-${newId()}${ext}`;
       fs.writeFileSync(path.join(PARTNER_DIR, file), buf);
       partner.logo = file;
       try { store.saveShow(); }

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import zlib from 'node:zlib';
-import { migrateStation, migrateShow, resolveLayout, newDevice, MANAGED_INPUT } from '../server/devices.js';
+import { migrateStation, migrateShow, resolveLayout, newDevice, MANAGED_INPUT, speakingNow, SPEAK_HOLD, SPEAK_DB } from '../server/devices.js';
 import { pngHasPicture } from '../server/png.js';
 import { talkFrames } from '../server/scenes.js';
 import { Live } from '../server/live.js';
@@ -120,4 +120,33 @@ test('full-screen Presentation masks the camera before moving it, and unmasks la
   assert.equal(calls.at(-1)[1].filterEnabled, false);
   assert.equal(resolveLayout({ presLayout: 'full' }, { devices: { cameras: [], screens: [] } }).pres, 'full');
   assert.equal(resolveLayout({ presLayout: 'nonsense' }, { devices: { cameras: [], screens: [] } }).pres, 'split');
+});
+
+test('a camera resolution the device does not list counts as unsupported', async () => {
+  const { Installer } = await import('../server/installer.js');
+  const obs = { async call(type) {
+    if (type === 'GetInputSettings') return { inputSettings: { video_device_id: 'sony' } };
+    if (type === 'GetInputPropertiesListPropertyItems') return { propertyItems: [{ itemValue: '1024x576' }] };
+    return {};
+  } };
+  const installer = new Installer(obs);
+  assert.equal(await installer.hasResolution('IX Camera a', { video_device_id: 'sony', resolution: '1920x1080' }), false);
+  assert.equal(await installer.hasResolution('IX Camera a', { video_device_id: 'sony', resolution: '1024x576' }), true);
+  assert.equal(await installer.hasResolution('IX Camera a', { video_device_id: 'other', resolution: '1920x1080' }), true);
+});
+
+test('speakingNow: linked, unmuted mic above the gate speaks, and holds through short pauses', () => {
+  const mics = [
+    { obs: 'IX Mic a', speakerId: 'host' },
+    { obs: 'IX Mic b', speakerId: 'guest' },
+    { obs: 'IX Mic c' } // not linked
+  ];
+  const heard = {};
+  const loud = { 'IX Mic a': [-12, -14], 'IX Mic b': [-12], 'IX Mic c': [-5] };
+  assert.deepEqual(speakingNow(mics, loud, new Set(['IX Mic b']), heard, 1000), ['host']);
+  // Quiet 1.5 s later: still inside the hold.
+  assert.deepEqual(speakingNow(mics, { 'IX Mic a': [-60] }, new Set(), heard, 1000 + SPEAK_HOLD - 500), ['host']);
+  // Past the hold: nobody.
+  assert.deepEqual(speakingNow(mics, { 'IX Mic a': [-60] }, new Set(), heard, 1000 + SPEAK_HOLD + 1), []);
+  assert.deepEqual(speakingNow(mics, { 'IX Mic a': [SPEAK_DB] }, new Set(), {}, 0), [], 'at the gate is not speaking');
 });

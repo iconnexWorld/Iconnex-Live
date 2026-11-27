@@ -30,6 +30,12 @@ export const SRC = {
 
 export const CANVAS = { w: 1920, h: 1080 };
 
+export const MUSIC_SLOTS = {
+  waiting: { label: 'Waiting / เริ่มเร็ว ๆ นี้', input: 'IX Music · Waiting', scenes: ['waiting', 'starting'], loop: true },
+  brb: { label: 'พักสักครู่', input: 'IX Music · BRB', scenes: ['brb'], loop: true },
+  ending: { label: 'จบรายการ', input: 'IX Music · Ending', scenes: ['ending'], loop: false }
+};
+
 // Talk: frames live in a 1760×800 box at (80,136). Each frame has an 8px white border;
 // video sits inside the border. 1 and 2 frames sit centred in a row; 3 (one big + two
 // stacked) and 4 (2×2) sit left so the right column stays free for the QR and Partner card.

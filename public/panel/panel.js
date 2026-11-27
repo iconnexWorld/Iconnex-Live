@@ -28,13 +28,25 @@
   };
   const gainText = (db) => db == null ? '−∞ dB' : `${db > 0 ? '+' : ''}${db.toFixed(1)} dB`;
   const startView = location.hash.slice(1);
-  const startTab = ['info', 'partner', 'settings'].includes(startView) ? startView : 'live';
+  const startTab = ['info', 'partner', 'settings', 'rundown'].includes(startView) ? startView : 'live';
+  const panelTabs = [['live', 'ควบคุมสด'], ['rundown', 'ลำดับรายการ'], ['mixer', 'Mixer'],
+    ['info', 'ข้อมูลไลฟ์'], ['partner', 'Partner'], ['settings', 'ตั้งค่า']];
+  const rehearsalSteps = [
+    ['หน้ารอ', 'เลือกฉากรอเริ่มรายการ แล้วลองนับถอยหลัง'],
+    ['เช็กไมค์', 'พูดใส่ไมค์ ดูมิเตอร์ใน Mixer แล้วลองปิดและเปิดไมค์'],
+    ['Preview และ TAKE', 'กด Preview ก่อน เลือกฉากหลัก แล้วกด TAKE'],
+    ['ลองปุ่ม Safe', 'กด Safe ตรวจว่าขึ้นฉากพักและไมค์เงียบ แล้วออกจาก Safe'],
+    ['จบรายการ', 'เลือกฉากจบ แล้วกดจบซ้อมเพื่อคืนฉากก่อนซ้อม']
+  ];
   const ui = {
-    tab: startTab, tool: 'lt', ptab: startView === 'mixer' ? 'audio' : startTab === 'live' ? 'scene' : 'more',
+    tab: startTab, tool: startView === 'overlay' ? 'ov' : 'lt',
+    ptab: startView === 'mixer' ? 'audio' : startView === 'overlay' ? 'overlay' : startTab === 'live' ? 'scene' : 'more',
     editingSpeaker: null, openCompanies: new Set(), pairing: null, pairNet: 0, devices: null, preflight: null,
     holding: null, waitingClipProgress: '', packageProgress: '', shuttingDown: false, sceneOptions: false, qrDraft: null, qrSaving: false,
     customSceneOpen: false, customSceneName: '', customSceneId: '', customSceneSource: '', customSceneSaving: false,
-    booth: localStorage.getItem('ix-booth') === '1', clipUploadUse: 'waiting', boothDisplays: null
+    booth: localStorage.getItem('ix-booth') === '1', clipUploadUse: 'waiting', boothDisplays: null,
+    rehearsalSession: null, rehearsalStep: 0, rehearsalBusy: false, rundownDraft: null, rundownBusy: false,
+    musicBusy: null, musicPreviewSlot: null
   };
 
   // ---------- api ----------
@@ -194,11 +206,11 @@
   const ready = () => connected() && S.live.installed;
 
   /** Replace a container's HTML unless the user is typing inside it. */
-  function paint(id, html) {
+  function paint(id, html, keepInput = true) {
     const el = $(id);
     if (!el) return;
     const a = document.activeElement;
-    if (a && el.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return;
+    if (keepInput && a && el.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return;
     if (el._html === html) return;
     el._html = html;
     el.innerHTML = html;
@@ -213,24 +225,24 @@
     const L = S.live;
 
     const activeView = ui.tab === 'live' && ui.ptab === 'audio' ? 'mixer' : ui.tab;
-    paint('nav', [['live', 'ควบคุมสด'], ['mixer', 'Mixer'], ['info', 'ข้อมูลไลฟ์'], ['partner', 'Partner'], ['settings', 'ตั้งค่า']]
-      .map(([id, t]) => `<button class="${activeView === id ? 'on' : ''}" data-act="tab" data-v="${id}" ${activeView === id ? 'aria-current="page"' : ''}>${t}</button>`).join(''));
-    paint('moreNav', [['info', 'ข้อมูลไลฟ์'], ['partner', 'Partner'], ['settings', 'ตั้งค่า']]
-      .map(([id, t]) => `<button class="${ui.tab === id ? 'on' : ''}" data-act="tab" data-v="${id}">${t}</button>`).join(''));
-    paint('phoneNav', [['scene', 'Scene'], ['audio', 'Mixer'], ['overlay', 'Overlay'], ['more', 'เพิ่มเติม']]
-      .map(([id, t]) => `<button class="${ui.ptab === id ? 'on' : ''}" data-act="ptab" data-v="${id}">${t}</button>`).join(''));
+    const menu = panelTabs.map(([id, t]) =>
+      `<button class="${activeView === id ? 'on' : ''}" data-act="tab" data-v="${id}" ${activeView === id ? 'aria-current="page"' : ''}>${t}</button>`).join('');
+    paint('nav', menu);
+    paint('phoneNav', menu);
+    paint('phoneModes', [['scene', 'ฉาก'], ['setup', 'ตั้งค่ารายการ'], ['overlay', 'Overlay']].map(([id, t]) =>
+      `<button class="${ui.ptab === id ? 'on' : ''}" data-act="ptab" data-v="${id}" aria-pressed="${ui.ptab === id}">${t}</button>`).join(''));
 
     const ok = connected();
     paint('statusPill', ok
       ? `<i></i><span>OBS พร้อม</span><span class="sep opt">|</span><span class="opt">${L.stats.fps} fps${L.stats.drop ? ` · drop ${L.stats.drop}%` : ''}</span><span class="sep">|</span><span>${S.clients} เครื่อง</span>`
       : `<i class="bad"></i><span>OBS ไม่ได้เชื่อมต่อ</span>`);
     paint('phStatus', ok ? `<i></i>OBS เชื่อมต่อแล้ว` : `<i class="bad"></i>OBS ไม่ได้เชื่อมต่อ`);
-    $('phTitle').textContent = ui.ptab === 'audio' ? 'Audio Mixer' : ui.ptab === 'more' ? { info: 'ข้อมูลไลฟ์', partner: 'Partner', settings: 'ตั้งค่า' }[ui.tab] || 'เพิ่มเติม' : 'ควบคุมสด';
+    $('phTitle').textContent = panelTabs.find(([id]) => id === activeView)?.[1] || '';
 
     paint('recBtn', holdBtn('rec'));
     paint('liveBtn', holdBtn('live'));
     paint('liveBtnPhone', holdBtn('live', true));
-    paint('phCard', `<span>สตรีม</span><b>${L.stream.active ? `On Air ${esc(L.stream.timecode)}` : 'Offline'}</b>${ui.ptab === 'scene' ? '' : `<span>Program · ${esc(sceneName(L.program))}</span>`}`);
+    paint('phCard', `<span>สตรีม</span><b>${L.stream.active ? `On Air ${esc(L.stream.timecode)}` : L.rehearsal ? 'กำลังซ้อม' : 'Offline'}</b>${ui.ptab === 'scene' ? '' : `<span>Program · ${esc(sceneName(L.program))}</span>`}`);
 
     let banner = '';
     const go =(label) => (ui.tab === 'settings' ? '' : `<button class="btn" data-act="goto" data-v="settings">${label}</button>`);
@@ -254,6 +266,10 @@
       banner = `<div class="banner bad" role="alert"><span class="t"><b>${esc(lost)} หลุด</b> · คนดูเห็นโลโก้แทนภาพ ตรวจสายกล้องหรือเปลี่ยนกล้อง</span>${go('ดูอุปกรณ์')}</div>`;
     }
     paint('banner', banner);
+    const mockPartners = S.show.partners.some(({ mock, on }) => mock && on);
+    paint('testDataNotice', S.show.rundown?.test || mockPartners ? '<div class="banner"><b>ข้อมูลทดสอบ</b>' + (mockPartners ? '<span>รายชื่อ Partner ที่กำกับว่าสมมติเป็นข้อมูลตัวอย่าง</span>' : '') + '</div>' : '');
+    renderRehearsal();
+    if (ui.tab === 'rundown') renderRundown();
 
     renderScenes();
     renderPreview();
@@ -263,11 +279,12 @@
     renderMonitor();
     const safeBusy = L.safe.pending || ops.some((op) => op.safe);
     const safeLabel = safeBusy ? 'กำลังเปลี่ยน Safe…' : L.safe.active ? 'ออกจาก Safe · กลับ Scene เดิม' : 'Safe · ตัดไปพัก และปิดไมค์ทั้งหมด';
-    const safeHtml = `<button class="safe ${L.safe.active ? 'on' : ''}" data-act="safe" ${ready() && !safeBusy ? '' : 'disabled'}>${icon(IC.shield, 20, 2)}${safeLabel}</button>`;
+    const safeHtml = `<button class="safe ${L.safe.active ? 'on' : ''}" data-act="safe" ${ready() && !safeBusy && !(L.rehearsal && L.rehearsalRun?.status === 'running') ? '' : 'disabled'}>${icon(IC.shield, 20, 2)}${safeLabel}</button>`;
     paint('secSafe', safeHtml);
     paint('phoneSafe', ui.ptab === 'more' ? '' : safeHtml);
     renderTools();
     renderInfo();
+    renderSetup();
     updatePromoQr();
     renderPartners();
     renderSettings();
@@ -282,11 +299,253 @@
     }
   }
 
+  const rundownActive = (run) => ['running', 'paused', 'failed'].includes(run?.status);
+  const rundownPlan = () => S.show.rundown || { test: false, steps: [] };
+  const rundownDraft = () => ui.rundownDraft ??= structuredClone(rundownPlan());
+  const rundownTime = (ms) => {
+    const seconds = Math.max(0, Math.ceil(ms / 1000));
+    return String(Math.floor(seconds / 60)).padStart(2, '0') + ':' + String(seconds % 60).padStart(2, '0');
+  };
+
+  function renderRundown() {
+    renderSceneMusic();
+    const run = S.live.rundown;
+    const active = rundownActive(run);
+    const plan = active ? rundownPlan() : ui.rundownDraft || rundownPlan();
+    const clips = S.show.waitingClips || [];
+    const scenes = S.scenes.filter(({ custom }) => !custom);
+    const stepName = (step) => step?.type === 'clip'
+      ? clips.find(({ file }) => file === step.file)?.name || 'คลิปที่ถูกลบ'
+      : scenes.find(({ id }) => id === step?.scene)?.th || '—';
+    const locked = active || ui.rundownBusy;
+    const disable = locked ? 'disabled' : '';
+    const noStart = !ready() || locked || !plan.steps.length || !!ui.rundownDraft;
+    const status = { running: 'กำลังรัน', paused: 'พักอยู่', failed: 'รอการแก้ไข', stopped: 'คืนการควบคุมแล้ว', complete: 'รันครบแล้ว' };
+    const control = (command, label, disabled = false) => '<button class="btn ghost" data-act="rundownControl" data-v="' + command + '" ' + (disabled || ui.rundownBusy ? 'disabled' : '') + '>' + label + '</button>';
+    const options = (items, selected, label) => (items.some(([value]) => value === selected) ? '' : '<option selected value="">' + label + '</option>') +
+      items.map(([value, name]) => '<option value="' + esc(value) + '" ' + (value === selected ? 'selected' : '') + '>' + esc(name) + '</option>').join('');
+    const rows = plan.steps.map((step, i) => {
+      const name = stepName(step);
+      const current = active && i === run.index;
+      const isClip = step.type === 'clip';
+      const range = step.startMs || step.endMs != null
+        ? clipTime(step.startMs || 0) + ' – ' + (step.endMs != null ? clipTime(step.endMs) : 'จบคลิป') : 'เล่นทั้งคลิป';
+      return '<li class="rundown-row" ' + (current ? 'aria-current="step"' : '') + '>'
+        + '<span class="rundown-order">' + (i + 1) + '</span>'
+        + '<label><span>' + (isClip ? 'คลิป' : 'ฉาก') + '</span><select data-rundown-field="' + (isClip ? 'file' : 'scene') + '" data-index="' + i + '" ' + disable + '>'
+        + (isClip ? options(clips.map(({ file, name }) => [file, name]), step.file, 'เลือกคลิป') : options(scenes.map(({ id, th }) => [id, th]), step.scene, 'เลือกฉาก')) + '</select></label>'
+        + (isClip ? '<div class="rundown-length"><button class="btn ghost rundown-trim" data-act="rundownTrim" data-v="' + i + '" ' + disable + '>เลือกช่วง</button><small>' + range + '</small></div>' : '<label class="rundown-length"><span>วินาที</span><input type="number" min="' + (i === plan.steps.length - 1 ? 0 : 1) + '" max="3600" data-rundown-field="seconds" data-index="' + i + '" value="' + esc(step.seconds) + '" ' + disable + '></label>')
+        + '<div class="rundown-row-actions">'
+        + [-1, 1].map((offset) => '<button class="btn icon" data-act="rundownMove" data-v="' + i + '" data-dir="' + offset + '" aria-label="เลื่อน ' + esc(name) + (offset < 0 ? ' ขึ้น' : ' ลง') + '" ' + (locked || !plan.steps[i + offset] ? 'disabled' : '') + '>' + (offset < 0 ? '↑' : '↓') + '</button>').join('')
+        + '<button class="btn ghost" data-act="rundownRemove" data-v="' + i + '" aria-label="ลบ ' + esc(name) + '" ' + disable + '>ลบ</button></div></li>';
+    }).join('');
+    const summary = run ? '<div class="rundown-status"><div class="rundown-now" aria-live="polite"><span>' + status[run.status] + ' · ' + (run.mode === 'live' ? 'ออกอากาศ' : 'ซ้อม') + '</span>'
+      + '<strong>' + esc(stepName(plan.steps[run.index])) + '</strong></div>'
+      + (active ? '<div class="rundown-next"><span>ถัดไป</span><strong>' + esc(stepName(plan.steps[run.index + 1])) + '</strong></div><output aria-live="off" aria-label="เวลาที่เหลือ" data-rundown-clock>—</output>' : '')
+      + (run.error ? '<p role="alert">' + esc(run.error) + '</p>' : '')
+      + (active ? '<div class="rundown-controls">'
+        + (run.status === 'failed' ? control('retry', 'ลองอีกครั้ง', run.busy) + control('skip', 'ข้ามขั้นนี้', run.busy)
+          : (run.status === 'paused' ? control('resume', 'เล่นต่อ', run.busy) : control('pause', 'พัก', !run.entered || run.busy))
+            + control('skip', 'ข้ามไปขั้นถัดไป', (run.status === 'running' && !run.entered) || run.busy))
+        + control('stop', 'หยุดสคริปต์') + '</div>' : '') + '</div>' : '';
+    paint('rundownEditor', '<div class="card rundown-card"><header class="rundown-head"><h1>ลำดับรายการ</h1>'
+      + '<label class="rundown-test"><input type="checkbox" data-rundown-test ' + (plan.test ? 'checked' : '') + ' ' + disable + '>แสดงป้ายข้อมูลทดสอบ</label></header>'
+      + summary + '<ol class="rundown-list">' + rows + '</ol>'
+      + (!plan.steps.length ? '<p class="muted">เพิ่มฉากหรือคลิปเพื่อวางลำดับรายการ</p>' : '')
+      + (!active ? '<div class="rundown-controls"><button class="btn ghost" data-act="rundownAdd" data-v="scene" ' + disable + '>เพิ่มฉาก</button>'
+        + '<button class="btn ghost" data-act="rundownAdd" data-v="clip" ' + (locked || !clips.length ? 'disabled' : '') + '>เพิ่มคลิป</button>'
+        + (ui.rundownDraft ? '<button class="btn" data-act="rundownSave" ' + disable + '>บันทึกลำดับ</button><button class="btn ghost" data-act="rundownDiscard" ' + disable + '>ยกเลิกการแก้ไข</button>' : '')
+        + '</div><div class="rundown-controls rundown-start"><button class="btn ghost" data-act="rundownStart" data-v="rehearsal" ' + (noStart || S.live.stream.active ? 'disabled' : '') + '>ซ้อมลำดับนี้</button>'
+        + '<button class="btn" data-act="rundownStart" data-v="live" ' + (noStart || !S.live.stream.active ? 'disabled' : '') + '>รันรายการ</button>'
+        + (!S.live.stream.active ? '<span class="muted">กดเริ่มสตรีมก่อนรันรายการจริง</span>' : '') + '</div>' : '')
+      + '</div>', false);
+    updateRundownClock();
+  }
+
+  function updateRundownClock() {
+    const clock = $('viewRundown').querySelector('[data-rundown-clock]');
+    const run = S.live.rundown;
+    if (!clock || !run) return;
+    const left = run.status === 'running' && run.deadline ? run.deadline - Date.now() : run.remainingMs;
+    clock.textContent = Number.isFinite(left) ? rundownTime(left) : '—';
+  }
+
+  function clipTime(ms) {
+    const seconds = Math.floor(ms / 1000);
+    const fraction = ms % 1000;
+    return String(Math.floor(seconds / 60)).padStart(2, '0') + ':' + String(seconds % 60).padStart(2, '0')
+      + (fraction ? '.' + String(fraction).padStart(3, '0').replace(/0+$/, '') : '');
+  }
+
+  function parseClipTime(value) {
+    const text = value.trim();
+    if (!/^(?:\d+)(?::[0-5]?\d){0,2}(?:\.\d{1,3})?$/.test(text)) return NaN;
+    return Math.round(text.split(':').reduce((total, part) => total * 60 + Number(part), 0) * 1000);
+  }
+
+  function openClipRange(index) {
+    if (rundownActive(S.live.rundown)) return;
+    const step = (ui.rundownDraft || rundownPlan()).steps[index];
+    const clip = S.show.waitingClips.find(({ file }) => file === step?.file);
+    if (!clip) return toast('เลือกคลิปจากคลังก่อน', true);
+    const dialog = $('clipRangeDialog');
+    const form = $('clipRangeForm');
+    const preview = $('clipRangePreview');
+    form.dataset.index = index;
+    form.dataset.file = clip.file;
+    form.elements.start.value = clipTime(step.startMs || 0);
+    form.elements.end.value = step.endMs != null ? clipTime(step.endMs) : '';
+    $('clipRangeName').textContent = clip.name;
+    $('clipRangeError').hidden = true;
+    preview.src = '/media/waiting/' + encodeURIComponent(clip.file) + '?t=' + encodeURIComponent(TOKEN);
+    dialog.showModal();
+  }
+
+  function saveClipRange(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const current = (ui.rundownDraft || rundownPlan()).steps[Number(form.dataset.index)];
+    const start = form.elements.start.value.trim() ? parseClipTime(form.elements.start.value) : 0;
+    const end = form.elements.end.value.trim() ? parseClipTime(form.elements.end.value) : null;
+    const duration = $('clipRangePreview').duration * 1000;
+    const error = $('clipRangeError');
+    if (rundownActive(S.live.rundown) || current?.file !== form.dataset.file) {
+      error.textContent = 'ลำดับรายการเปลี่ยนแล้ว · ปิดและเปิดคลิปอีกครั้ง';
+    } else if (!Number.isSafeInteger(start) || (end !== null && (!Number.isSafeInteger(end) || end <= start))) {
+      error.textContent = 'กรอกเวลาให้ถูกต้องและให้เวลาจบอยู่หลังเวลาเริ่ม';
+    } else if (Number.isFinite(duration) && (start >= duration || (end !== null && end > duration))) {
+      error.textContent = 'เวลาที่เลือกอยู่เลยความยาวของคลิป';
+    } else {
+      const step = rundownDraft().steps[Number(form.dataset.index)];
+      if (start) step.startMs = start;
+      else delete step.startMs;
+      if (end !== null) step.endMs = end;
+      else delete step.endMs;
+      $('clipRangeDialog').close();
+      renderRundown();
+      return;
+    }
+    error.hidden = false;
+  }
+
+  $('clipRangeForm').addEventListener('submit', saveClipRange);
+  $('clipRangeDialog').addEventListener('close', () => {
+    const preview = $('clipRangePreview');
+    preview.pause();
+    preview.removeAttribute('src');
+    preview.load();
+  });
+
+  const musicSlots = [
+    ['waiting', 'Waiting / เริ่มเร็ว ๆ นี้', 'เล่นวน'],
+    ['brb', 'พักสักครู่', 'เล่นวน'],
+    ['ending', 'จบรายการ', 'เล่นครั้งเดียว']
+  ];
+
+  function songFor(slot) {
+    const songs = S.show.sceneMusic || {};
+    if (Object.hasOwn(songs, slot)) return songs[slot];
+    if (slot !== 'ending' && S.station.music) return { file: 'legacy', name: S.station.music };
+    return null;
+  }
+
+  function renderSceneMusic() {
+    const disabled = offline || S.live.install.running || !!ui.musicBusy;
+    const off = disabled ? 'disabled' : '';
+    const shared = '<div class="scene-music-shared"><button class="btn ghost" data-act="sceneMusicPick" data-v="all" ' + off + '>เลือกไฟล์ใช้ทุกฉาก</button>'
+      + '<input type="file" id="sceneMusic-all" accept=".mp3,.m4a,.aac,.wav,.ogg,.flac" data-scene-music="all" ' + off + ' hidden>'
+      + (ui.musicBusy === 'all' ? '<span class="muted" role="status">กำลังอัปโหลดเพลง…</span>' : '') + '</div>';
+    paint('sceneMusicSlots', shared + '<ul class="scene-music-list">' + musicSlots.map(([slot, label, mode]) => {
+      const song = songFor(slot);
+      const filename = ui.musicBusy === slot ? 'กำลังบันทึก…' : song?.name || 'ไม่มีเพลง';
+      return '<li class="scene-music-row"><div><b>' + label + '</b> <span class="muted">' + mode
+        + '</span><span class="scene-music-name">' + esc(filename) + '</span></div><div class="scene-music-actions">'
+        + '<button class="btn ghost" data-act="sceneMusicPick" data-v="' + slot + '" ' + (disabled ? 'disabled' : '') + '>เลือกไฟล์</button>'
+        + '<button class="btn ghost" data-act="sceneMusicPreview" data-v="' + slot + '" ' + (disabled || !song ? 'disabled' : '') + '>ฟังตัวอย่าง</button>'
+        + '<button class="btn ghost" data-act="sceneMusicRemove" data-v="' + slot + '" ' + (disabled || !song ? 'disabled' : '') + '>เอาเพลงออก</button>'
+        + '<input type="file" id="sceneMusic-' + slot + '" accept=".mp3,.m4a,.aac,.wav,.ogg,.flac" data-scene-music="' + slot + '" ' + (disabled ? 'disabled' : '') + ' hidden></div></li>';
+    }).join('') + '</ul>'
+    + (S.live.musicWarning ? '<p class="scene-music-warning" role="status">บันทึกเพลงแล้ว · OBS แจ้งว่า ' + esc(S.live.musicWarning) + '</p>' : ''));
+  }
+
+  function clearMusicPreview() {
+    if (!ui.musicPreviewSlot) return;
+    const audio = $('sceneMusicPreview');
+    audio.pause();
+    audio.removeAttribute('src');
+    audio.load();
+    audio.hidden = true;
+    ui.musicPreviewSlot = null;
+  }
+
+  async function saveSceneMusic(slot, file) {
+    if (ui.musicBusy) return;
+    ui.musicBusy = slot;
+    if (ui.musicPreviewSlot === slot || slot === 'all') clearMusicPreview();
+    renderSceneMusic();
+    try {
+      const opts = file ? { method: 'PUT', body: file, headers: { 'x-ix-filename': encodeURIComponent(file.name) } } : { method: 'DELETE' };
+      const result = await api('/api/scene-music/' + slot, opts);
+      const saved = slot === 'all' ? 'ใช้เพลงนี้ครบทั้ง 3 ช่องแล้ว' : file ? 'เลือกเพลงแล้ว' : 'เอาเพลงออกแล้ว';
+      toast(result.warning ? 'บันทึกแล้ว · ' + result.warning : saved, !!result.warning);
+    } catch (error) { toast(error.message, true); }
+    finally {
+      ui.musicBusy = null;
+      renderSceneMusic();
+    }
+  }
+
+  function renderRehearsal() {
+    const L = S.live;
+    const run = L.rehearsalRun;
+    const running = run?.status === 'running';
+    const labels = { queued: 'รอทดสอบ', running: 'กำลังทดสอบ', passed: 'ผ่าน', warn: 'ควรตรวจ', failed: 'ไม่ผ่าน', cancelled: 'หยุดแล้ว' };
+    const results = run ? `<div class="rehearsal-results">
+      <div class="rehearsal-summary" role="status"><b>${run.status === 'passed' && run.steps.some((item) => item.status === 'warn') ? 'จบการทดสอบ · มีข้อควรตรวจ' : labels[run.status]}</b>
+        ${run.error ? `<span>${esc(run.error)}</span>` : ''}
+        ${run.file ? `<span>ไฟล์อัดบนเครื่อง OBS: <small>${esc(run.file)}</small></span>` : ''}
+      </div>
+      <ul>${run.steps.map(({ label, status, note }) => `<li><span data-result="${status}">${labels[status]}</span><div><b>${label}</b>${note ? `<small>${esc(note)}</small>` : ''}</div></li>`).join('')}</ul>
+    </div>` : '';
+    if (!L.rehearsal) {
+      ui.rehearsalSession = null;
+      const sceneView = ui.tab === 'live' && ui.ptab === 'scene' && !ui.booth;
+      const showStart = sceneView && ready() && !L.stream.active;
+      paint('rehearsal', (showStart ? `<button class="btn ghost" data-act="rehearsalStart"
+        ${L.record.active || L.safe.active || L.install.running || ui.rehearsalBusy ? 'disabled' : ''}>เริ่มซ้อมออกงาน</button>` : '')
+        + (sceneView && (running || run?.status === 'failed') ? results : ''), false);
+      return;
+    }
+    if (ui.rehearsalSession !== L.rehearsal.startedAt) {
+      ui.rehearsalSession = L.rehearsal.startedAt;
+      ui.rehearsalStep = 0;
+    }
+    const instruction = rehearsalSteps[ui.rehearsalStep][1];
+    paint('rehearsal', `<section class="rehearsal-card" aria-label="โหมดซ้อมออกงาน">
+      <div class="rehearsal-head">
+        <div><b>กำลังซ้อมออกงาน</b><span>ปิดการเริ่มสตรีมจากแผงควบคุม</span></div>
+        ${running
+          ? `<button class="btn ghost" data-act="rehearsalAutoStop" ${connected() ? '' : 'disabled'}>หยุดทดสอบ</button>`
+          : `<button class="btn" data-act="rehearsalAuto" ${ready() && L.waitingInstalled && !L.install.running && !L.record.active && !L.safe.active && !ui.rehearsalBusy ? '' : 'disabled'}>ซ้อมอัตโนมัติ</button>
+            <button class="btn ghost" data-act="rehearsalEnd" ${ready() && !L.install.running && !ui.rehearsalBusy ? '' : 'disabled'}>จบซ้อม</button>`}
+      </div>
+      ${running ? '' : `<div class="rehearsal-guide">
+        <label><span>ขั้นตอนซ้อม</span><select data-rehearsal-step>${rehearsalSteps.map(([label], i) =>
+          `<option value="${i}" ${i === ui.rehearsalStep ? 'selected' : ''}>${i + 1}. ${label}</option>`).join('')}</select></label>
+        <p aria-live="polite">${instruction}</p>
+      </div>
+      <button class="btn ghost rehearsal-phone-record" data-act="rehearsalRecord"
+        ${ready() && !L.install.running && !ui.rehearsalBusy ? '' : 'disabled'}>${L.record.active ? 'หยุดอัดวิดีโอ' : 'อัดวิดีโอการซ้อม'}</button>`}
+      ${results}
+    </section>`, false);
+  }
+
   function holdBtn(kind, phone = false) {
     const L = S.live;
     const holding = ui.holding === kind;
-    const disabled = ready() && !L.install.running ? '' : 'disabled';
+    const disabled = ready() && !L.install.running && !(L.rehearsal && L.rehearsalRun?.status === 'running') ? '' : 'disabled';
     if (kind === 'live') {
+      if (L.rehearsal) return '<button class="hold live" disabled><span class="txt"><b>กำลังซ้อม</b><small>จบซ้อมก่อนเริ่มไลฟ์</small></span></button>';
       const on = L.stream.active;
       const title = holding ? 'ค้างไว้…' : on ? (phone ? 'จบไลฟ์' : `ON AIR ${esc(L.stream.timecode)}`) : 'เริ่มไลฟ์';
       const hint = holding ? 'ปล่อยเพื่อยกเลิก' : on ? 'กดค้างเพื่อจบไลฟ์' : 'กดค้าง 1.5 วินาที';
@@ -300,7 +559,7 @@
 
   function renderScenes() {
     const L = S.live;
-    const dis = ready() && !L.install.running ? '' : 'disabled';
+    const dis = ready() && !L.install.running && !(L.rehearsal && L.rehearsalRun?.status === 'running') ? '' : 'disabled';
     const trans = [['wipe', 'Logo Wipe'], ['fade', 'Fade'], ['cut', 'Cut']]
       .map(([id, t]) => `<button class="${S.show.transition === id ? 'on' : ''}" data-act="transition" data-v="${id}">${t}</button>`).join('');
     const audioFade = S.show.transition === 'fade'
@@ -505,7 +764,7 @@
     }
     const take = $('takePreview');
     const alreadyOnProgram = !!selected && selected === L.programName;
-    take.disabled = !selected || alreadyOnProgram || taking || L.install.running;
+    take.disabled = !selected || alreadyOnProgram || taking || L.install.running || (L.rehearsal && L.rehearsalRun?.status === 'running');
     take.textContent = taking ? 'กำลังขึ้นจอ…' : alreadyOnProgram ? 'ขึ้นจออยู่' : 'TAKE';
   }
 
@@ -855,7 +1114,10 @@
         <div class="row waiting-clip-actions"><button class="btn ghost" data-act="pickWaitingClip" data-v="waiting" ${ui.waitingClipProgress || offline ? 'disabled' : ''}>เพิ่มคลิปหน้ารอ</button>
         <button class="btn" data-act="pickWaitingClip" data-v="booth" ${ui.waitingClipProgress || offline ? 'disabled' : ''}>${ui.waitingClipProgress || 'เพิ่มคลิปเข้าคลัง'}</button>
         <input id="waitingClipFile" type="file" accept="video/mp4,video/webm,.mp4,.webm" multiple hidden></div>
-        <span>เลือก MP4 หรือ WebM · ใช้กับหน้ารอ หรือเลือกใช้เป็นคลิปบูธ</span>
+        <span>เลือก MP4 หรือ WebM หรือลากไฟล์มาวางตรงนี้ · ใช้กับหน้ารอ หรือเลือกใช้เป็นคลิปบูธ</span>
+        <div class="row waiting-clip-actions"><button class="btn ghost" data-act="openClipFolder" ${offline ? 'disabled' : ''}>เปิดโฟลเดอร์นำเข้า</button>
+        <button class="btn ghost" data-act="importClipFolder" ${ui.waitingClipProgress || offline ? 'disabled' : ''}>ดึงคลิปจากโฟลเดอร์</button></div>
+        <span class="small muted">คลิปใหญ่: คัดลอกไฟล์ไปไว้ในโฟลเดอร์นำเข้าบนเครื่อง OBS แล้วกดดึงคลิป · ไฟล์จะถูกย้ายเข้าคลังทันทีโดยไม่ต้องอัปโหลด</span>
         ${clipRows ? `<ol class="list waiting-clip-list">${clipRows}</ol>` : ''}</div>
         <button class="btn ghost" data-act="boothSettings">ตั้งค่าโหมดบูธ · คลิปวน คลิปแทรก โลโก้ Partner ชื่องาน</button>
         </div>
@@ -874,6 +1136,64 @@
       </div>
       <div class="card"><div class="card-title"><div class="t"><b>ผู้พูด</b><span>ใช้กับป้ายชื่อ และป้ายใต้กรอบสนทนา (เลือกในแผงควบคุมสด › สนทนา)</span></div><button class="btn sm" data-act="spAdd">+ เพิ่ม</button></div>
         <div class="list">${people || '<div class="empty">ยังไม่มีผู้พูด</div>'}</div></div>`);
+  }
+
+  // Home page: the settings people change every show, in one grid under the scenes.
+  function renderSetup() {
+    const sh = S.show, L = S.live, st = S.station;
+    const ev = sh.event || {}, cl = sh.client || {};
+    const can = L.installed && connected();
+    const logo = (kind, file, label) => `<div class="setup-logo"><label class="logo" title="แตะเพื่ออัปโหลดโลโก้">${file ? `<img src="/media/partners/${esc(file)}" alt="">` : '<span>+ โลโก้</span>'}<input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" data-logo="${kind}" aria-label="อัปโหลด${label}"></label>
+      ${file ? `<button class="btn sm ghost" data-act="logoClear" data-v="${kind}">เอาโลโก้ออก</button>` : ''}</div>`;
+    const input = (attr, key, value, label, ph, max = 120) => `<label class="field"><span>${label}</span><input type="text" ${attr}="${key}" value="${esc(value)}" maxlength="${max}" placeholder="${esc(ph)}"></label>`;
+    const ov = sh.overlays;
+    const ovRow = (key, label, sub = '') => `<button class="ov-row" data-act="overlay" data-v="${key}" data-on="${ov[key] ? 0 : 1}" aria-pressed="${!!ov[key]}"><span>${label}${sub ? `<small>${sub}</small>` : ''}</span>${sw(ov[key])}</button>`;
+    const linked = st.devices.mics.some((m) => m.speakerId);
+    const cams = st.devices.cameras.map((c) => `<li><b>${esc(c.name)}</b><span class="small muted">${L.down?.includes(c.id) ? 'ไม่มีภาพ' : 'หลัก · สนทนา · นำเสนอ'}</span></li>`).join('');
+    const mics = st.devices.mics.map((m) => `<li><b>${esc(m.name)}</b><select data-mic-sp="${m.id}" aria-label="ผู้พูดของ ${esc(m.name)}">
+        <option value="">ไม่ผูกผู้พูด</option>${sh.speakers.map((sp) => `<option value="${esc(sp.id)}" ${sp.id === m.speakerId ? 'selected' : ''}>${esc(sp.name)}</option>`).join('')}</select></li>`).join('');
+    const people = sh.speakers.map((sp) => `<li><b>${esc(sp.name)}</b><span class="small muted">${esc(sp.role)}</span></li>`).join('');
+    const clips = sh.waitingClips || [];
+    const steps = sh.rundown?.steps || [];
+    const run = L.rundown;
+    const running = run && ['running', 'paused'].includes(run.status);
+    const next = steps[running ? run.index : 0];
+    const nextName = next ? (next.type === 'clip' ? clips.find((c) => c.file === next.file)?.name || 'คลิป' : S.scenes.find((x) => x.id === next.scene)?.th || '—') : '';
+    paint('viewSetup', `
+      <div class="setup-head"><b>ตั้งค่ารายการ</b><span class="small muted">แก้แล้วขึ้นจอทันที</span></div>
+      <div class="setup-grid">
+        <div class="card setup-card"><h3>หัวข้อ · งาน</h3>
+          ${input('data-info', 'topic', sh.info.topic, 'หัวข้อไลฟ์วันนี้', 'เช่น กลยุทธ์บุกตลาดต่างประเทศ 2027', 400)}
+          <div class="setup-two">${input('data-event', 'name', ev.name, 'ชื่องาน', 'เช่น Thailand Expo 2026')}${input('data-event', 'place', ev.place, 'สถานที่', 'เช่น ไบเทค บางนา')}</div>
+          ${logo('event', ev.logo, 'โลโก้งาน')}
+          <span class="small muted">ขึ้นข้างป้าย LIVE แทนนาฬิกา (หลัก · สนทนา)</span></div>
+        <div class="card setup-card"><h3>ลูกค้า</h3>
+          ${input('data-client', 'name', cl.name, 'บริษัท', 'ชื่อบริษัทหรือแบรนด์')}
+          ${input('data-client', 'person', cl.person, 'ชื่อผู้ติดต่อ', 'เช่น คุณธนากร วงศ์สกุล')}
+          <div class="setup-two">${input('data-client', 'phone', cl.phone, 'เบอร์โทร', '02-123-4567', 60)}${input('data-client', 'line', cl.line, 'LINE', '@brand', 60)}</div>
+          ${input('data-client', 'website', cl.website, 'เว็บไซต์', 'brand.co.th')}
+          ${cl.contact ? input('data-client', 'contact', cl.contact, 'ข้อความติดต่ออื่น (ลบได้)', '', 200) : ''}
+          ${logo('client', cl.logo, 'โลโก้ลูกค้า')}
+          ${ovRow('client', 'แสดงการ์ดลูกค้า', cl.name ? 'หลัก · สนทนา' : 'ใส่ชื่อลูกค้าก่อน')}</div>
+        <div class="card setup-card"><h3>Overlay บนจอ</h3><div>
+          ${ovRow('logo', 'โลโก้ช่อง')}${ovRow('badge', 'ป้าย LIVE + งาน')}${ovRow('autoName', 'ป้ายชื่อตามไมค์', linked ? 'ใครพูด ป้ายชื่อขึ้นเอง' : 'ผูกไมค์กับผู้พูดก่อน')}
+          ${ovRow('partner', 'Partner', sh.partners.some((x) => x.on) ? '' : 'ยังไม่มี Partner')}${ovRow('ticker', 'Ticker', sh.info.ticker ? '' : 'ยังไม่ได้ใส่ข้อความ')}${ovRow('qr', 'Promo QR', sh.info.promoUrl ? '' : 'ยังไม่ได้ใส่ลิงก์')}</div></div>
+        <div class="card setup-card"><h3>กล้อง · ไมค์</h3>
+          <ul class="setup-list">${cams || '<li class="muted">ยังไม่มีกล้อง</li>'}</ul>
+          <ul class="setup-list">${mics || '<li class="muted">ยังไม่มีไมค์</li>'}</ul>
+          <span class="small muted">ผูกไมค์กับผู้พูด แล้วป้ายชื่อขึ้นเองตอนคนนั้นพูด</span>
+          <div class="row wrap"><button class="btn sm" data-act="devAdd" data-v="camera" ${can ? '' : 'disabled'}>+ กล้อง</button><button class="btn sm" data-act="devAdd" data-v="mic" ${can ? '' : 'disabled'}>+ ไมค์</button>
+          <button class="btn sm ghost" data-act="goto" data-v="settings">เลือกอุปกรณ์</button></div></div>
+        <div class="card setup-card"><h3>ผู้พูด</h3>
+          <ul class="setup-list">${people || '<li class="muted">ยังไม่มีผู้พูด</li>'}</ul>
+          <div class="row wrap"><button class="btn sm" data-act="spAddHere">+ เพิ่มผู้พูด</button><button class="btn sm ghost" data-act="goto" data-v="info">แก้ชื่อและตำแหน่ง</button></div></div>
+        <div class="card setup-card"><h3>คลิป · ลำดับรายการ</h3>
+          <span class="small">${clips.length ? `คลัง ${clips.length} คลิป` : 'ยังไม่มีคลิป'} · ลากไฟล์มาวางในแท็บข้อมูลไลฟ์ได้</span>
+          <div class="row wrap"><button class="btn sm" data-act="pickWaitingClip" data-v="booth" ${ui.waitingClipProgress || offline ? 'disabled' : ''}>${ui.waitingClipProgress || '+ เพิ่มคลิป'}</button>
+          <button class="btn sm ghost" data-act="importClipFolder" ${ui.waitingClipProgress || offline ? 'disabled' : ''}>ดึงจากโฟลเดอร์</button></div>
+          <span class="small">${steps.length ? `${steps.length} ช่วง · ${running ? 'ตอนนี้' : 'เริ่มที่'}: ${esc(nextName)}` : 'ยังไม่ได้วางลำดับรายการ'}</span>
+          <button class="btn sm ghost" data-act="goto" data-v="rundown">เปิดลำดับรายการ</button></div>
+      </div>`);
   }
 
   let qrPreview = {};
@@ -1075,11 +1395,133 @@
     render();
   }
 
+  const clipDropZone = (e) => e.dataTransfer?.types.includes('Files') && e.target.closest?.('#boothSettings');
+  document.addEventListener('dragover', (e) => {
+    if (!clipDropZone(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = ui.waitingClipProgress || offline ? 'none' : 'copy';
+  });
+  document.addEventListener('drop', (e) => {
+    if (!clipDropZone(e)) return;
+    e.preventDefault();
+    const files = [...e.dataTransfer.files].filter(({ name }) => /\.(mp4|webm)$/i.test(name));
+    if (!files.length) return toast('วางได้เฉพาะไฟล์ MP4 หรือ WebM', true);
+    ui.clipUploadUse = 'booth';
+    void uploadWaitingClips(files);
+  });
+
   document.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-act]');
     if (!b || b.disabled) return;
     const v = b.dataset.v;
     switch (b.dataset.act) {
+      case 'rundownTrim':
+        openClipRange(Number(v));
+        break;
+      case 'rundownTrimClose':
+        $('clipRangeDialog').close();
+        break;
+      case 'rundownTrimSet': {
+        const preview = $('clipRangePreview');
+        if (preview.readyState < 1) return toast('รอให้คลิปโหลดก่อน', true);
+        preview.pause();
+        $('clipRangeForm').elements[v].value = clipTime(Math.round(preview.currentTime * 1000));
+        break;
+      }
+      case 'sceneMusicPick':
+        $('sceneMusic-' + v).click();
+        break;
+      case 'sceneMusicPreview': {
+        const song = songFor(v);
+        if (!song) break;
+        clearMusicPreview();
+        const audio = $('sceneMusicPreview');
+        ui.musicPreviewSlot = v;
+        audio.src = '/media/scene-music/' + encodeURIComponent(song.file) + '?t=' + encodeURIComponent(TOKEN);
+        audio.hidden = false;
+        audio.play().catch(() => {
+          if (ui.musicPreviewSlot === v) toast('เบราว์เซอร์นี้เปิดเสียงตัวอย่างไม่ได้', true);
+        });
+        break;
+      }
+      case 'sceneMusicRemove':
+        await saveSceneMusic(v);
+        break;
+      case 'rundownAdd': {
+        const steps = rundownDraft().steps;
+        const index = steps.at(-1)?.seconds === 0 ? steps.length - 1 : steps.length;
+        const step = v === 'clip' ? { type: 'clip', file: S.show.waitingClips[0].file }
+          : { type: 'scene', scene: 'waiting', seconds: 60 };
+        steps.splice(index, 0, step);
+        break;
+      }
+      case 'rundownMove': {
+        const { steps } = rundownDraft();
+        const from = Number(v);
+        const to = from + Number(b.dataset.dir);
+        if (steps[from] && steps[to]) [steps[from], steps[to]] = [steps[to], steps[from]];
+        break;
+      }
+      case 'rundownRemove':
+        rundownDraft().steps.splice(Number(v), 1);
+        break;
+      case 'rundownDiscard':
+        ui.rundownDraft = null;
+        break;
+      case 'rundownSave':
+      case 'rundownStart':
+      case 'rundownControl': {
+        const type = b.dataset.act;
+        if (ui.rundownBusy) break;
+        if (type === 'rundownStart' && v === 'live' && !confirm('รันลำดับนี้บนสตรีมที่กำลังออกอากาศหรือไม่?')) break;
+        if (type === 'rundownStart') clearMusicPreview();
+        ui.rundownBusy = true;
+        renderRundown();
+        try {
+          const payload = type === 'rundownSave' ? { rundown: ui.rundownDraft }
+            : type === 'rundownStart' ? { mode: v } : { command: v };
+          if (await act(type, payload) && type === 'rundownSave') {
+            ui.rundownDraft = null;
+            S = await api('/api/state');
+          }
+        } catch (error) {
+          toast(error.message, true);
+        } finally {
+          ui.rundownBusy = false;
+        }
+        break;
+      }
+      case 'rehearsalAutoStop':
+        await act('rehearsalAutoStop');
+        break;
+      case 'rehearsalAuto':
+        if (ui.rehearsalBusy || !confirm('เริ่มซ้อมอัตโนมัติหรือไม่? OBS จะสลับฉากและอัดวิดีโอลงเครื่อง')) break;
+        ui.rehearsalBusy = true;
+        render();
+        try { await act('rehearsalAuto'); }
+        finally { ui.rehearsalBusy = false; }
+        break;
+      case 'rehearsalRecord': {
+        if (!S.live.rehearsal || ui.rehearsalBusy) break;
+        const on = !S.live.record.active;
+        if (confirm(on ? 'เริ่มอัดวิดีโอการซ้อมหรือไม่?' : 'หยุดอัดวิดีโอหรือไม่?')) changeOutput('rec', on);
+        break;
+      }
+      case 'rehearsalStart':
+      case 'rehearsalEnd': {
+        if (ui.rehearsalBusy) break;
+        const ending = b.dataset.act === 'rehearsalEnd';
+        const stopRecording = ending && S.live.record.active;
+        if (stopRecording && !confirm('หยุดอัดวิดีโอและจบซ้อมหรือไม่?')) break;
+        ui.rehearsalBusy = true;
+        render();
+        try {
+          await act(b.dataset.act, { stopRecording });
+        } finally {
+          ui.rehearsalBusy = false;
+        }
+        break;
+      }
       case 'shutdown':
         if (offline || ui.shuttingDown || !confirm('ปิดโปรแกรม Iconnex Live บนเครื่อง OBS ตอนนี้หรือไม่? Overlay จะหยุดอัปเดต และ OBS จะยังทำงานต่อ')) break;
         ui.shuttingDown = true;
@@ -1097,6 +1539,22 @@
       case 'volumeStep': {
         const current = mixerFaders.get(v)?.db ?? S.live.audio.find((channel) => channel.name === v)?.volumeDb ?? -100;
         queueMixerGain(v, current + Number(b.dataset.step), true);
+        break;
+      }
+      case 'openClipFolder':
+        try { await api('/api/waiting-clip/import-folder', { method: 'POST' }); } catch (error) { toast(error.message, true); }
+        break;
+      case 'importClipFolder': {
+        if (ui.waitingClipProgress) break;
+        ui.waitingClipProgress = 'กำลังดึงคลิป…';
+        render();
+        try {
+          const { added, skipped } = await api('/api/waiting-clip/import?use=booth', { method: 'POST' });
+          if (skipped.length) toast(`เพิ่มได้ ${added} คลิป · ข้าม ${skipped.join(', ')} เพราะไม่ใช่ MP4 หรือ WebM ที่เปิดได้`, true);
+          else toast(added ? `เพิ่มคลิป ${added} ไฟล์แล้ว` : 'ไม่พบคลิปในโฟลเดอร์นำเข้า · กดเปิดโฟลเดอร์นำเข้าแล้ววางไฟล์ก่อน', !added);
+        } catch (error) { toast(error.message, true); }
+        ui.waitingClipProgress = '';
+        render();
         break;
       }
       case 'pickWaitingClip':
@@ -1165,7 +1623,12 @@
         ui.ptab = v === 'mixer' ? 'audio' : v === 'live' ? 'scene' : 'more';
         onTab();
         break;
-      case 'ptab': ui.ptab = v; if (v === 'more' && ui.tab === 'live') ui.tab = 'info'; if (v !== 'more') ui.tab = 'live'; onTab(); break;
+      case 'ptab':
+        ui.tab = 'live';
+        ui.ptab = v;
+        ui.tool = v === 'overlay' ? 'ov' : 'lt';
+        onTab();
+        break;
       case 'tool': ui.tool = v; break;
       case 'editScenes': {
         const L = S.live;
@@ -1246,6 +1709,16 @@
         if (result?.id) ui.editingSpeaker = result.id;
         break;
       }
+      case 'logoClear': act(v, { patch: { logo: '' } }); break;
+      case 'spAddHere': {
+        const result = await act('speakerAdd', { name: 'ผู้พูดใหม่', role: '' });
+        if (!result?.id) break;
+        ui.editingSpeaker = result.id;
+        ui.tab = 'info';
+        ui.ptab = 'more';
+        onTab();
+        break;
+      }
       case 'spEdit': ui.editingSpeaker = ui.editingSpeaker === v ? null : v; break;
       case 'loadDemoShow':
         if (!confirm('ใช้ข้อมูลตัวอย่างแทนข้อมูลไลฟ์และ Partner ตอนนี้หรือไม่? ระบบจะสำรองข้อมูลเดิมไว้ในโฟลเดอร์ data')) break;
@@ -1315,6 +1788,8 @@
       else timers[key] = setTimeout(enqueue, 500);
     };
     if (el.dataset.info) run(`info:${el.dataset.info}`, () => act('info', { patch: { [el.dataset.info]: value } }));
+    else if (el.dataset.event) run(`event:${el.dataset.event}`, () => act('event', { patch: { [el.dataset.event]: value } }));
+    else if (el.dataset.client) run(`client:${el.dataset.client}`, () => act('client', { patch: { [el.dataset.client]: value } }));
     else if (el.dataset.brand) run(`brand:${el.dataset.brand}`, () => act('brand', { patch: { socials: { [el.dataset.brand]: value } } }));
     else if (el.dataset.pname) run(`partner:${el.dataset.pname}`, () => act('partnerUpdate', { id: el.dataset.pname, name: value }));
     else if (el.hasAttribute('data-lts') && immediate) act('lowerThirdSeconds', { seconds: Number(el.value) });
@@ -1430,6 +1905,34 @@
   }, true);
   document.addEventListener('change', async (e) => {
     const el = e.target;
+    if (el.matches('[data-scene-music]')) {
+      const file = el.files[0];
+      if (file) await saveSceneMusic(el.dataset.sceneMusic, file);
+      el.value = '';
+      return;
+    }
+    if (el.matches('[data-rundown-field], [data-rundown-test]')) {
+      if (rundownActive(S.live.rundown)) return;
+      const draft = rundownDraft();
+      if (el.matches('[data-rundown-test]')) draft.test = el.checked;
+      else if (draft.steps[el.dataset.index]) {
+        const field = el.dataset.rundownField;
+        const step = draft.steps[el.dataset.index];
+        if (field === 'file' && step.file !== el.value) {
+          delete step.startMs;
+          delete step.endMs;
+        }
+        step[field] = field === 'seconds' ? el.valueAsNumber : el.value;
+      }
+      renderRundown();
+      return;
+    }
+    if (el.matches('[data-rehearsal-step]') && S.live.rehearsal) {
+      ui.rehearsalStep = el.selectedIndex;
+      renderRehearsal();
+      $('rehearsal').querySelector('[data-rehearsal-step]')?.focus();
+      return;
+    }
     if (el.id === 'boothLocation') { await act('boothLocation', { text: el.value }); return; }
     if (el.form?.dataset.sceneEdit === 'addSceneSource') {
       ui.customSceneId = el.form.elements.sceneId.value;
@@ -1479,6 +1982,20 @@
       await act('partnerUpdate', { id: el.dataset.company, company: { [el.dataset.companyField]: el.value } });
       return;
     }
+    if (el.dataset.micSp) {
+      await act('deviceUpdate', { kind: 'mic', id: el.dataset.micSp, speakerId: el.value || null });
+      return;
+    }
+    if (el.dataset.logo) {
+      const file = el.files[0];
+      el.value = '';
+      if (!file) return;
+      try {
+        await api(`/api/${el.dataset.logo}/logo`, { method: 'POST', body: file, headers: { 'Content-Type': file.type } });
+        toast('อัปโหลดโลโก้แล้ว');
+      } catch (err) { toast(err.message, true); }
+      return;
+    }
     if (el.dataset.upload) {
       const file = el.files[0];
       if (!file) return;
@@ -1526,7 +2043,7 @@
   let holdTimer = null;
   const outputActive = (kind) => kind === 'live' ? S.live.stream.active : S.live.record.active;
   function changeOutput(kind, on) {
-    if (!ready() || on === outputActive(kind)) return;
+    if (!ready() || on === outputActive(kind) || (kind === 'live' && on && S.live.rehearsal)) return;
     act(kind === 'live' ? 'stream' : 'record', { on });
   }
   function startHold(kind) {
@@ -1580,12 +2097,13 @@
     render();
   }
   function onTab() {
+    if (ui.tab !== 'rundown') clearMusicPreview();
     if (ui.tab === 'settings') {
       if (!ui.pairing) loadPairing();
       loadPreflight();
       if (S?.live.installed && !ui.devices) loadDevices();
     }
-    const hash = ui.tab === 'live' ? (ui.ptab === 'audio' ? '#mixer' : '') : `#${ui.tab}`;
+    const hash = ui.tab === 'live' ? ({ audio: '#mixer', overlay: '#overlay' }[ui.ptab] || '') : `#${ui.tab}`;
     if (location.hash !== hash) history.replaceState(null, '', location.pathname + location.search + hash);
     window.scrollTo({ top: 0 });
   }
@@ -1699,6 +2217,7 @@
   // countdown + lower-third labels tick locally
   setInterval(() => {
     if (!S) return;
+    if (ui.tab === 'rundown') updateRundownClock();
     const run = S.live.countdown.endsAt;
     if (run) {
       const left = Math.max(0, Math.round((run - Date.now()) / 1000));

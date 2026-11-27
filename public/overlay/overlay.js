@@ -44,14 +44,26 @@
     p.logo ? `<div class="plogo ${cls}"${attrs}><img src="/media/partners/${esc(p.logo)}" alt="${esc(p.name)}"></div>` : `<div class="plogo text ${cls}"${attrs}>${esc(p.name)}</div>`;
   const tickerItems = () => String(S.show.info.ticker || '').split('|').map((x) => x.trim()).filter(Boolean);
   const boothSponsor = () => S.show.partners.find((p) => p.id === S.show.booth?.sponsorId && p.on && p.logo);
-  const boothLocation = () => String(S.show.booth?.location || '').trim();
-  // LIVE, then the booth location when set (in place of the clock), else the clock.
-  const badgeHtml = (cls, loc) => `<div class="abs badge ${cls}"><div class="live"><i class="dot"></i>LIVE</div><div class="sep"></div>${loc ? `<div class="loc">${esc(loc)}</div>` : `<div class="clock" data-clock>${clockText()}</div>`}</div>`;
+  // Where we are: the event (name · place · logo) when set, else the booth location, else nothing.
+  const boothLocation = () => {
+    const e = S.show.event || {};
+    const name = String(e.name || '').trim(), place = String(e.place || '').trim();
+    if (name || place || e.logo) return { name, place, logo: e.logo || '' };
+    const loc = String(S.show.booth?.location || '').trim();
+    return loc ? { name: loc, place: '', logo: '' } : null;
+  };
+  // LIVE, then the location when set (in place of the clock), else the clock.
+  const locHtml = (l) => `<div class="loc">${l.logo ? `<img src="/media/partners/${esc(l.logo)}" alt="">` : ''}${l.name ? `<b>${esc(l.name)}</b>` : ''}${l.name && l.place ? '<i>·</i>' : ''}${l.place ? `<span>${esc(l.place)}</span>` : ''}</div>`;
+  const badgeHtml = (cls, loc) => `<div class="abs badge ${cls}"><div class="live"><i class="dot"></i>LIVE</div><div class="sep"></div>${loc ? locHtml(loc) : `<div class="clock" data-clock>${clockText()}</div>`}</div>`;
   // Booth deck scenes: one overlay page for both decks (booth-a / booth-b).
   const onScene = (id) => id === SCENE || (SCENE === 'booth' && !!id?.startsWith('booth-'));
   const boothMode = () => S.live.booth?.mode || null;
   const mmss = (ms) => { const t = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(t / 60)}:${pad(t % 60)}`; };
-  const boothLeft = () => { const b = S.live.booth; return b?.duration ? mmss(b.duration - (Date.now() - b.startedAt)) : ''; };
+  const boothLeft = () => {
+    const b = S.live.booth;
+    if (Number.isFinite(b?.remainingMs)) return mmss(b.remainingMs);
+    return b?.duration ? mmss(b.duration - (Date.now() - b.startedAt)) : '';
+  };
   const pairedLogo = (p) => p ? `<span class="booth-sponsor"><img src="/media/partners/${esc(p.logo)}" alt="${esc(p.name)}"></span>` : '';
   // Talk boxes and the active camera, resolved by the server (server/devices.js).
   const talkBoxes = () => S.live.layout?.talk || [];
@@ -63,19 +75,25 @@
   const presFull = () => !manualLayout() && SCENE === 'presentation' && S.live.layout?.pres === 'full';
   const downHtml = (big) => `<div class="cam-down ${big ? 'big' : ''}"><img src="${MARK_W}" alt=""></div>`;
   const platedSpeakers = () => (manualLayout() || S.live.layout?.names === false ? [] : talkBoxes().map((b) => b.speakerId).filter(Boolean));
+  const speakerById = (id) => S.show.speakers.find((s) => s.id === id) || null;
+  // Mic-linked speakers who are talking now (server/devices.js speakingNow).
+  const speakingNow = () => (S.live.speaking || []).map(speakerById).filter(Boolean);
+  // A lower third sent from the panel wins; otherwise, with auto names on, whoever is talking.
   const activeSpeaker = () => {
     const lt = S.live.lowerThird;
-    if (!lt.speakerId || lt.until < Date.now()) return null;
-    return S.show.speakers.find((s) => s.id === lt.speakerId) || null;
+    if (lt.speakerId && lt.until >= Date.now()) return speakerById(lt.speakerId);
+    return S.show.overlays.autoName ? speakingNow()[0] || null : null;
   };
 
   // ---- countdown ----
   function cdState() {
+    if (Number.isFinite(S.live.countdown.remainingMs)) return 'run';
     const end = S.live.countdown.endsAt;
     if (!end) return 'idle';
     return end > Date.now() ? 'run' : 'done';
   }
   function cdLeft() {
+    if (Number.isFinite(S.live.countdown.remainingMs)) return Math.ceil(S.live.countdown.remainingMs / 1000);
     const end = S.live.countdown.endsAt;
     return end ? Math.max(0, Math.round((end - Date.now()) / 1000)) : S.show.countdownMinutes * 60;
   }
@@ -125,7 +143,7 @@
         }
       });
     }
-    const total = Math.max(1, S.show.countdownMinutes * 60);
+    const total = Math.max(1, S.live.countdown.durationMs / 1000 || S.show.countdownMinutes * 60);
     for (const el of document.querySelectorAll('[data-cbar]')) el.style.transform = `scaleX(${Math.min(1, left / total)})`;
   }
 
@@ -252,6 +270,19 @@
     }
     return { url: S.show.info.promoUrl, cap: S.show.info.promoCaption, pos, cls };
   }, (d) => d ? `<div class="abs promo-wrap dock-follow" style="${d.pos}"><div class="promo ${d.cls} upd a-pop ${IN(350, 'pop')}"><img src="${qrUrl(d.url)}" alt=""><div class="cap"><small>SCAN ME</small>${esc(d.cap || 'สแกนเพื่อดูรายละเอียด')}</div></div></div>` : ''];
+
+  // Client card: under the LIVE badge on Main; in Talk's right column above the QR.
+  R.client = [() => {
+    const c = S.show.client || {};
+    if (!S.show.overlays.client || !String(c.name || '').trim()) return null;
+    const pos = !manualLayout() && SCENE === 'talk' ? 'right:40px;top:136px;width:280px' : 'right:48px;top:124px;width:460px';
+    const t = (v) => String(v || '').trim();
+    const rows = [['โทร', t(c.phone)], ['LINE', t(c.line)], ['เว็บ', t(c.website)], ['', t(c.contact)]].filter(([, v]) => v);
+    return { name: t(c.name), person: t(c.person), logo: c.logo || '', rows, pos, sm: SCENE === 'talk' };
+  }, (d) => d ? `<div class="abs" style="${d.pos}"><div class="client ${d.sm ? 'sm' : ''} upd a-drop ${IN(160, 'drop')}">
+      ${d.logo ? `<div class="client-logo"><img src="/media/partners/${esc(d.logo)}" alt=""></div>` : ''}
+      <div class="client-text"><small>ลูกค้าของเรา</small><b>${esc(d.name)}</b>${d.person ? `<span class="person">${esc(d.person)}</span>` : ''}</div>
+      ${d.rows.length ? `<ul class="client-rows">${d.rows.map(([k, v]) => `<li>${k ? `<em>${k}</em>` : ''}<span>${esc(v)}</span></li>`).join('')}</ul>` : ''}</div></div>` : ''];
 
   // Talk background + frames (frames match video holes, so they never move)
   R.talkStage = [() => ({
@@ -456,8 +487,8 @@
   }];
 
   const LAYOUT = {
-    main: ['mainDown', 'logo', 'badge', 'dock', 'partners', 'promo', 'lowerThird'],
-    talk: ['talkStage', 'header', 'talkBadge', 'dock', 'partners', 'promo', 'lowerThird'],
+    main: ['mainDown', 'logo', 'badge', 'client', 'dock', 'partners', 'promo', 'lowerThird'],
+    talk: ['talkStage', 'header', 'talkBadge', 'client', 'dock', 'partners', 'promo', 'lowerThird'],
     // Presentation already names the speaker in its side column, so no lower third here.
     presentation: ['presStage', 'presSide', 'presBadge', 'presSub', 'presFull', 'dock', 'promo'],
     starting: ['startingBg', 'startingBody', 'startingPeople', 'startingPartners'],
@@ -478,11 +509,21 @@
     stage.appendChild(el);
     return { name, el, last: undefined, leaveTimer: null };
   });
+  const testLabel = document.createElement('div');
+  testLabel.className = 'overlay-test-label';
+  testLabel.textContent = 'ข้อมูลทดสอบ';
+  testLabel.hidden = true;
+  if (SCENE !== 'transition') stage.appendChild(testLabel);
+  const waitingClock = document.createElement('div');
+  waitingClock.className = 'overlay-waiting-clock';
+  waitingClock.hidden = true;
+  if (SCENE === 'waiting') stage.appendChild(waitingClock);
 
   function markSpeaking() {
     const sp = activeSpeaker();
     const id = sp?.id;
-    for (const p of document.querySelectorAll('.plate[data-sp]')) p.classList.toggle('speaking', p.dataset.sp === id);
+    const talking = new Set(S.show.overlays.autoName ? speakingNow().map((s) => s.id) : []);
+    for (const p of document.querySelectorAll('.plate[data-sp]')) p.classList.toggle('speaking', p.dataset.sp === id || talking.has(p.dataset.sp));
     // Talk with one big frame: a lower third for someone without a frame sits over the
     // video, so the frame's own name plate steps aside while it shows.
     const over = SCENE === 'talk' && talkCount() === 1 && sp && !platedSpeakers().includes(sp.id);
@@ -503,6 +544,9 @@
   let renderedCountdown, renderedSpeaker;
   function render() {
     if (!S) return;
+    testLabel.hidden = S.show.rundown?.test !== true && !S.show.partners.some(({ mock, on }) => mock && on);
+    waitingClock.hidden = !S.live.countdown.durationMs;
+    if (SCENE === 'waiting') waitingClock.textContent = cdText(cdLeft());
     renderedCountdown = cdState();
     renderedSpeaker = activeSpeaker()?.id;
     setDock();
@@ -696,6 +740,7 @@
         if (el.textContent !== left) el.textContent = left;
       }
       if (cdState() !== renderedCountdown || activeSpeaker()?.id !== renderedSpeaker) render();
+      if (SCENE === 'waiting' && !waitingClock.hidden) waitingClock.textContent = cdText(cdLeft());
       if ((SCENE === 'starting' || SCENE === 'brb') && renderedCountdown === 'run') tickCountdown();
     }, 250);
   }

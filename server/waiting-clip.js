@@ -1,12 +1,25 @@
 import fs from 'node:fs';
-import { mkdir, open, rm, stat } from 'node:fs/promises';
+import { copyFile, mkdir, open, readdir, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { randomUUID } from 'node:crypto';
-import { WAITING_DIR as DIR } from './store.js';
+import { DATA_DIR, WAITING_DIR as DIR } from './store.js';
+import { serveMediaFile } from './media-file.js';
 
 export const FILE = /^[\da-f-]{36}\.(mp4|webm)$/;
 const TYPES = { mp4: 'video/mp4', webm: 'video/webm' };
+export const IMPORT_DIR = path.join(DATA_DIR, 'import-clips');
+
+async function validClip(location, ext) {
+  const handle = await open(location, 'r');
+  const buffer = Buffer.alloc(8);
+  try {
+    await handle.read(buffer);
+  } finally {
+    await handle.close();
+  }
+  return ext === 'mp4' ? buffer.toString('ascii', 4) === 'ftyp' : buffer.readUInt32BE(0) === 0x1a45dfa3;
+}
 
 function discard(file) {
   if (FILE.test(file)) return rm(path.join(DIR, file), { force: true }).catch(() => {});
@@ -47,15 +60,7 @@ export async function uploadWaitingClip(req, store, waiting = true) {
   try {
     req.setTimeout(120000, () => req.destroy());
     await pipeline(req, fs.createWriteStream(location, { flags: 'wx' }));
-    const handle = await open(location, 'r');
-    const buffer = Buffer.alloc(8);
-    try {
-      await handle.read(buffer);
-    } finally {
-      await handle.close();
-    }
-    const valid = ext === 'mp4' ? buffer.toString('ascii', 4) === 'ftyp' : buffer.readUInt32BE(0) === 0x1a45dfa3;
-    if (!valid) throw new Error('ไฟล์นี้ไม่ใช่คลิป MP4 หรือ WebM ที่รองรับ');
+    if (!await validClip(location, ext)) throw new Error('ไฟล์นี้ไม่ใช่คลิป MP4 หรือ WebM ที่รองรับ');
     const clip = { file, name: filename.slice(0, 240), ...(waiting ? {} : { waiting: false }) };
     savePlaylist(store, [...store.show.waitingClips, clip]);
   } catch (error) {
@@ -65,35 +70,44 @@ export async function uploadWaitingClip(req, store, waiting = true) {
   }
 }
 
+/** Moves videos dropped in data/import-clips into the library: a rename on the same drive, so even huge files are instant. */
+export async function importWaitingClips(store, waiting = true) {
+  await mkdir(IMPORT_DIR, { recursive: true });
+  await mkdir(DIR, { recursive: true });
+  const added = [];
+  const skipped = [];
+  for (const entry of await readdir(IMPORT_DIR, { withFileTypes: true })) {
+    const ext = path.extname(entry.name).slice(1).toLowerCase();
+    if (!entry.isFile() || !Object.hasOwn(TYPES, ext)) continue;
+    const source = path.join(IMPORT_DIR, entry.name);
+    const file = `${randomUUID()}.${ext}`;
+    try {
+      if (!await validClip(source, ext)) throw new Error('not a clip');
+      await rename(source, path.join(DIR, file)).catch(async (error) => {
+        if (error.code !== 'EXDEV') throw error;
+        await copyFile(source, path.join(DIR, file));
+        await rm(source);
+      });
+      added.push({ file, name: entry.name.slice(0, 240), ...(waiting ? {} : { waiting: false }) });
+    } catch {
+      await discard(file);
+      skipped.push(entry.name);
+    }
+  }
+  if (added.length) {
+    try {
+      savePlaylist(store, [...store.show.waitingClips, ...added]);
+    } catch (error) {
+      // Put the files back so nothing is lost when show.json cannot be written.
+      await Promise.all(added.map(({ file, name }) => rename(path.join(DIR, file), path.join(IMPORT_DIR, name)).catch(() => {})));
+      throw error;
+    }
+  }
+  return { added: added.length, skipped };
+}
+
 export async function serveWaitingClip(req, res, clips, file) {
   const match = FILE.exec(file);
   if (!match || !clips.some((clip) => clip.file === file)) return false;
-  const location = path.join(DIR, file);
-  const info = await stat(location).catch(() => null);
-  if (!info?.isFile()) return false;
-
-  const { size } = info;
-  const headers = { 'Content-Type': TYPES[match[1]], 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, no-cache', 'X-Content-Type-Options': 'nosniff' };
-  let start = 0;
-  let end = size - 1;
-  const range = req.headers.range;
-  if (range) {
-    const bytes = /^bytes=(\d*)-(\d*)$/.exec(range);
-    if (bytes?.[1]) {
-      start = Number(bytes[1]);
-      if (bytes[2]) end = Math.min(end, Number(bytes[2]));
-    } else if (bytes?.[2]) {
-      start = Math.max(0, size - Number(bytes[2]));
-    }
-    if (!bytes || (!bytes[1] && !bytes[2]) || start > end) {
-      res.writeHead(416, { ...headers, 'Content-Range': `bytes */${size}` }).end();
-      return true;
-    }
-    headers['Content-Range'] = `bytes ${start}-${end}/${size}`;
-  }
-  headers['Content-Length'] = end - start + 1;
-  res.writeHead(range ? 206 : 200, headers);
-  if (req.method === 'HEAD') res.end();
-  else await pipeline(fs.createReadStream(location, { start, end }), res).catch(() => {});
-  return true;
+  return serveMediaFile(req, res, path.join(DIR, file), TYPES[match[1]]);
 }

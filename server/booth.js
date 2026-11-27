@@ -6,12 +6,15 @@ import { FILE } from './waiting-clip.js';
 import { isLocalHost } from './net.js';
 
 const PLAYING = 'OBS_MEDIA_STATE_PLAYING';
+const PAUSED = 'OBS_MEDIA_STATE_PAUSED';
+const MEDIA = 'OBS_WEBSOCKET_MEDIA_INPUT_ACTION_';
 const ENDED = new Set(['OBS_MEDIA_STATE_ENDED', 'OBS_MEDIA_STATE_STOPPED', 'OBS_MEDIA_STATE_ERROR']);
 const MONITOR_NONE = 'OBS_MONITORING_TYPE_NONE';
 const STALL_MS = 2500;
 const KICK_AFTER_MS = 900; // poll runs every second
 const KICK_BEFORE_MS = 1000;
 const MONITOR_AND_OUTPUT = 'OBS_MONITORING_TYPE_MONITOR_AND_OUTPUT';
+export const SCRIPT_FADE_MS = 260;
 
 export class BoothPlayback {
   constructor(live) {
@@ -44,7 +47,8 @@ export class BoothPlayback {
   onAir() {
     const active = this.current ?? this.cueing;
     if (!active) return null;
-    return { mode: active.mode, name: active.clip.name, startedAt: active.startedAt, duration: active.duration };
+    return { mode: active.mode === 'script' ? 'insert' : active.mode, name: active.clip.name, startedAt: active.startedAt, duration: active.duration,
+      ...(active.mode === 'script' ? { remainingMs: this.live.rundown?.run?.remainingMs, scripted: true } : {}) };
   }
 
   call(type, data) { return this.live.obs.call(type, data, 1500); }
@@ -95,7 +99,7 @@ export class BoothPlayback {
 
   clips(mode, file) {
     const { show } = this.live.store;
-    const ids = mode === 'loop' ? show.booth.loop : show.booth.inserts.includes(file) ? [file] : [];
+    const ids = mode === 'loop' ? show.booth.loop : mode === 'script' || show.booth.inserts.includes(file) ? [file] : [];
     const catalog = new Map(show.waitingClips.filter((clip) => FILE.test(clip.file)).map((clip) => [clip.file, clip]));
     return ids.map((id) => catalog.get(id)).filter(Boolean);
   }
@@ -104,11 +108,18 @@ export class BoothPlayback {
     if (ticket !== this.ticket || !this.live.state.installed || this.live.state.safe.active) throw new Error('หยุดเตรียมคลิปบูธแล้ว');
   }
 
-  async cut(name, wipe = false) {
-    await this.live.useTransition('cut_transition');
+  async cut(name, wipe = false, guard, fadeMs = 0, play, position) {
+    const faded = fadeMs > 0 && await this.live.useTransition('fade_transition', fadeMs);
+    if (!faded) await this.live.useTransition('cut_transition');
     // Logo Wipe covers the switch between interview and clip, not between two loop clips.
     if (wipe && this.live.store.show.transition === 'wipe') await this.live.startWipe();
+    guard?.();
+    if (position) await position();
+    guard?.();
+    const started = Date.now();
     await this.call('SetCurrentProgramScene', { sceneName: name });
+    if (play) await play();
+    if (faded) await wait(Math.max(0, started + fadeMs + 40 - Date.now()));
     let confirmed = false;
     for (let attempt = 0; attempt < 3; attempt++) {
       if (await this.program() === name) { confirmed = true; break; }
@@ -118,7 +129,46 @@ export class BoothPlayback {
     this.live.set({ program: this.live.sceneId(name), programName: name });
   }
 
-  async cue(deck, clip, ticket) {
+  async positionScript(deck, start, ticket, seek) {
+    const near = ({ mediaCursor }) => Number.isFinite(mediaCursor) && mediaCursor >= start - 85 && mediaCursor <= start + 180;
+    let state = await this.status(deck);
+    if (state.mediaState === PAUSED && (!seek || near(state))) return state.mediaCursor;
+    const command = async (name) => {
+      this.check(ticket);
+      await this.call('TriggerMediaInputAction', { inputName: deck.input, mediaAction: MEDIA + name });
+    };
+    if (seek) {
+      if (state.mediaState === PAUSED) {
+        await command('PLAY');
+        for (let attempt = 0; attempt < 10 && state.mediaState !== PLAYING; attempt++) {
+          this.check(ticket);
+          await wait(35);
+          state = await this.status(deck);
+        }
+      }
+      if (!near(state)) {
+        this.check(ticket);
+        await this.call('SetMediaInputCursor', { inputName: deck.input, mediaCursor: start });
+        // Seeking while paused can land on the previous keyframe. Let the muted deck decode up to the in point.
+        for (let attempt = 0; attempt < 55 && !near(state); attempt++) {
+          this.check(ticket);
+          await wait(35);
+          state = await this.status(deck);
+        }
+      }
+      if (!near(state)) throw new Error('OBS ยังไม่ยืนยันเวลาเริ่มคลิป');
+    }
+    await command('PAUSE');
+    for (let attempt = 0; attempt < 12; attempt++) {
+      this.check(ticket);
+      const status = await this.status(deck);
+      if (status.mediaState === PAUSED) return status.mediaCursor;
+      await wait(35);
+    }
+    throw new Error('OBS พักคลิปที่จุดเริ่มไม่ได้');
+  }
+
+  async cue(deck, clip, ticket, mode, range = {}) {
     const { station } = this.live.store;
     const local = isLocalHost(station.obs.host);
     const settings = {
@@ -134,6 +184,27 @@ export class BoothPlayback {
     ))) throw new Error('ปิด Audio Monitoring ของแชนเนลอื่นก่อนส่งเสียงคลิปเข้าลำโพงบูธ');
     await this.call('SetInputAudioMonitorType', { inputName: deck.input, monitorType: pa ? MONITOR_AND_OUTPUT : MONITOR_NONE });
     await this.call('TriggerMediaInputAction', { inputName: deck.input, mediaAction: 'OBS_WEBSOCKET_MEDIA_INPUT_ACTION_RESTART' });
+    if (mode === 'script') {
+      const start = range.startMs ?? 0;
+      const end = range.endMs ?? null;
+      const deadline = Date.now() + 3500;
+      let media;
+      while (Date.now() < deadline) {
+        this.check(ticket);
+        media = await this.status(deck);
+        if (media.mediaState === PLAYING && (media.mediaDuration > 0 || (!start && end === null))) break;
+        if (media.mediaState === 'OBS_MEDIA_STATE_ERROR') throw new Error('OBS เปิดคลิปไม่ได้ · ' + clip.name);
+        await wait(65);
+      }
+      if (media?.mediaState !== PLAYING) throw new Error('OBS เตรียมคลิปไม่ทัน · ' + clip.name);
+      const duration = media.mediaDuration > 0 ? media.mediaDuration : 0;
+      if (duration && (start >= duration || (end !== null && end > duration + 250))) {
+        throw new Error('เวลาที่เลือกเลยความยาวคลิป · ' + clip.name);
+      }
+      const seekable = Boolean(start || duration || end !== null);
+      const cursor = await this.positionScript(deck, start, ticket, seekable);
+      return { startedAt: Date.now(), duration: end == null ? duration : duration ? Math.min(duration, end) : end, cursor, seekable };
+    }
     // The cursor holds its first frame until the deck scene is on air, so >0 is "ready".
     const deadline = Date.now() + 3000;
     while (Date.now() < deadline) {
@@ -146,7 +217,25 @@ export class BoothPlayback {
     throw new Error(`OBS เปิดคลิปไม่ได้ · ${clip.name}`);
   }
 
-  start(mode, file, advance = false) {
+  async prepareScript(step, guard) {
+    const ticket = this.ticket;
+    const [clip] = this.clips('script', step.file);
+    if (!clip) throw new Error('ไม่พบคลิปในคลัง');
+    const from = await this.program();
+    const deck = BOOTH_DECKS.find(({ obs }) => obs !== from);
+    guard();
+    this.check(ticket);
+    try {
+      const timing = await this.cue(deck, clip, ticket, 'script', step);
+      guard();
+      return { from, deck, file: clip.file, timing, ticket };
+    } catch (error) {
+      if (ticket === this.ticket) await this.stopDeck(deck);
+      throw error;
+    }
+  }
+
+  start(mode, file, advance = false, guard, range = {}) {
     if (this.busy) throw new Error('กำลังจัดคิวคลิป รอสักครู่');
     const clips = this.clips(mode, file);
     if (!clips.length) throw new Error(mode === 'loop' ? 'เพิ่มคลิปในคิววนก่อน' : 'เลือกคลิปแทรกจากคลัง');
@@ -155,7 +244,7 @@ export class BoothPlayback {
     const queue = [...clips.slice(skip), ...clips.slice(0, skip)];
     const ticket = ++this.ticket;
     this.error = '';
-    this.job = this.play(mode, queue, old, ticket, advance).finally(() => {
+    this.job = this.play(mode, queue, old, ticket, advance, guard, range).finally(() => {
       this.job = null;
       this.changed();
     });
@@ -163,7 +252,7 @@ export class BoothPlayback {
     return this.job;
   }
 
-  async play(mode, queue, old, ticket, advance) {
+  async play(mode, queue, old, ticket, advance, guard, range) {
     const from = await this.program();
     const fallback = old?.returnScene ?? (BOOTH_DECKS.some(({ obs }) => obs === from) ? sceneById('main').obs : from);
     const deck = BOOTH_DECKS.find(({ obs }) => obs !== from);
@@ -171,7 +260,9 @@ export class BoothPlayback {
     for (const clip of queue) {
       let timing;
       try {
-        timing = await this.cue(deck, clip, ticket);
+        const ready = range.prepared;
+        timing = ready?.from === from && ready.deck === deck && ready.file === clip.file && ready.ticket === ticket - 1
+          ? ready.timing : await this.cue(deck, clip, ticket, mode, range);
       } catch (error) {
         await this.stopDeck(deck);
         this.check(ticket);
@@ -180,18 +271,33 @@ export class BoothPlayback {
       }
       try {
         await this.live.changeProgram(async () => {
+          guard?.();
           this.check(ticket);
           if (await this.program() !== from) throw new Error('Program เปลี่ยนแล้ว · เลือกคลิปอีกครั้ง');
           await this.muteMics(ticket);
           this.check(ticket);
-          if (old) await this.call('SetInputMute', { inputName: old.deck.input, inputMuted: true });
+          const fadeMs = mode === 'script' && old?.mode === 'script' ? SCRIPT_FADE_MS : 0;
+          if (old && !fadeMs) await this.call('SetInputMute', { inputName: old.deck.input, inputMuted: true });
           if (await this.program() !== from) throw new Error('Program เปลี่ยนแล้ว · เลือกคลิปอีกครั้ง');
           this.check(ticket);
           this.target = deck.obs;
-          this.cueing = { mode, clip, ...timing };
-          await this.cut(deck.obs, !old);
-          this.current = { mode, clip, deck, returnScene: fallback, ...timing };
-          await this.call('SetInputMute', { inputName: deck.input, inputMuted: false });
+          const next = { mode, clip, deck, returnScene: fallback, ...timing };
+          this.cueing = next;
+          const play = mode === 'script' ? async () => {
+            this.current = next;
+            next.startedAt = Date.now();
+            await this.call('SetInputMute', { inputName: deck.input, inputMuted: false });
+            await this.call('TriggerMediaInputAction', { inputName: deck.input, mediaAction: MEDIA + 'PLAY' });
+          } : null;
+          // OBS can advance the reported cursor on an inactive paused deck.
+          const position = play && timing.seekable ? async () => {
+            next.cursor = await this.positionScript(deck, range.startMs || 0, ticket, true);
+          } : null;
+          await this.cut(deck.obs, !old, guard, fadeMs, play, position);
+          if (!play) {
+            this.current = next;
+            await this.call('SetInputMute', { inputName: deck.input, inputMuted: false });
+          }
         });
       } catch (error) {
         if (this.current?.deck === deck) {
@@ -200,7 +306,7 @@ export class BoothPlayback {
         } else {
           await this.stopDeck(deck);
           if (!old) await this.restoreMics();
-          else if (ticket === this.ticket && this.current === old) {
+          else if (this.current === old && (ticket === this.ticket || (mode === 'script' && !this.live.state.safe.active))) {
             await this.call('SetInputMute', { inputName: old.deck.input, inputMuted: false }).catch(() => {});
           }
         }
@@ -270,7 +376,7 @@ export class BoothPlayback {
   }
 
   async poll() {
-    if (!this.current || this.busy || this.polling) return;
+    if (!this.current || this.current.mode === 'script' || this.busy || this.polling) return;
     this.polling = true;
     const active = this.current;
     try {
