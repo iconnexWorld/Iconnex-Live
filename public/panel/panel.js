@@ -616,6 +616,10 @@
       ${bo.busy ? '<p class="booth-busy" role="status"><i></i>OBS กำลังเตรียมคลิป…</p>' : ''}
       ${playing ? `<button class="btn booth-back" data-act="boothReturn" ${dis}>หยุดคลิป · กลับฉากเดิม</button>` : ''}
       ${bo.error && !ui.booth ? `<p class="small booth-error" role="alert">${esc(bo.error)}</p>` : ''}</section>`;
+    paint('monScenes', ui.booth ? '' : S.scenes.map((s) => {
+      const isP = L.program === s.id, isV = L.studio && L.preview === s.id && !isP;
+      return `<button class="${isP ? 'program' : ''} ${isV ? 'preview' : ''}" data-act="scene" data-v="${esc(s.id)}" ${s.id === 'waiting' && !L.waitingInstalled ? 'disabled' : dis}>${esc(s.th)}</button>`;
+    }).join('') + (L.studio ? `<button class="take" data-act="take" ${dis}>TAKE</button>` : ''));
     paint('sceneProgram', `<div class="scene-program" data-on-air="${L.stream.active}"><span>${L.stream.active ? 'กำลังออกอากาศ' : 'Program ใน OBS'}</span><b>${connected() ? esc(sceneName(L.program)) : 'ออฟไลน์'}</b></div>`);
     paint('sceneControls', `
       <div class="card-title"><div class="t"><b>${ui.booth ? 'ควบคุมบูธ' : 'Scene'}</b><span>${L.studio && !ui.booth ? 'แตะเพื่อเตรียม แล้วกด TAKE' : 'แตะเพื่อขึ้นจอทันที'}${ui.booth ? '' : `<span class="opt"> · คีย์ลัด 1–${presets.length}</span>`}</span></div>
@@ -1662,6 +1666,7 @@
         break;
       }
       case 'scene': act('scene', { id: v }); break;
+      case 'monBig': body.classList.toggle('mon-big'); break;
       case 'take': takePreview(); break;
       case 'studio': act('studio', { on: !S.live.studio }); break;
       case 'transition': act('transition', { kind: v }); break;
@@ -2035,6 +2040,7 @@
 
   // Number keys select scenes, T = TAKE (computer or iPad with keyboard).
   document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && body.classList.contains('mon-big')) { body.classList.remove('mon-big'); return; }
     if (!S || !ready() || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
     if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName)) return;
     if (ui.tab !== 'live' || ui.ptab !== 'scene' || ui.booth) return;
@@ -2115,7 +2121,7 @@
   // Program monitor (iPad / desktop only).
   const monitorWipe = mountLogoWipe($('secMonitor'));
   const monitorVisible = () => document.visibilityState === 'visible' && ui.tab === 'live' && ui.ptab !== 'audio' && window.innerWidth > 760;
-  let lastUrl = null, monitorRequest = null, monitorWipeId = 0, wipePlaying = false;
+  let monitorWipeId = 0;
   let previewScene = null, previewUrl = null;
 
   async function pollPreview() {
@@ -2137,68 +2143,32 @@
         }
       } catch {}
     }
-    setTimeout(pollPreview, 1100);
+    setTimeout(pollPreview, 250);
   }
 
-  async function updateProgramImage() {
-    if (monitorRequest || !monitorVisible() || !ready()) return false;
-    const controller = new AbortController();
-    monitorRequest = controller;
-    const timeout = setTimeout(() => controller.abort(), 1200);
-    try {
-      const res = await fetch('/api/program.jpg', { headers: { 'x-ix-token': TOKEN }, signal: controller.signal });
-      if (res.status !== 200) return false;
-      const url = URL.createObjectURL(await res.blob());
-      const frame = new Image();
-      frame.src = url;
-      try {
-        await frame.decode();
-        if (controller.signal.aborted) return false;
-        $('programImg').src = url;
-        $('monEmpty').hidden = true;
-        if (lastUrl) URL.revokeObjectURL(lastUrl);
-        lastUrl = url;
-        return true;
-      } finally {
-        if (lastUrl !== url) URL.revokeObjectURL(url);
-      }
-    } catch {
-      return false;
-    } finally {
-      clearTimeout(timeout);
-      if (monitorRequest === controller) monitorRequest = null;
-    }
-  }
-
-  async function pollProgram() {
-    if (!wipePlaying) await updateProgramImage();
-    if (!ready()) {
-      $('programImg').removeAttribute('src');
+  // Program monitor is an MJPEG stream: the server pushes frames, the browser draws them itself.
+  const programImg = $('programImg');
+  programImg.onload = () => { $('monEmpty').hidden = true; };
+  programImg.onerror = () => { delete programImg.dataset.live; };
+  function syncProgramStream() {
+    const want = monitorVisible() && ready();
+    if (want && !programImg.dataset.live) {
+      programImg.dataset.live = '1';
+      programImg.src = `/api/program.mjpg?t=${encodeURIComponent(TOKEN)}&s=${Date.now()}`;
+    } else if (!want && programImg.dataset.live) {
+      delete programImg.dataset.live;
+      programImg.removeAttribute('src');
       $('monEmpty').hidden = false;
-      if (lastUrl) URL.revokeObjectURL(lastUrl);
-      lastUrl = null;
     }
-    setTimeout(pollProgram, 1000);
   }
 
   async function playMonitorWipe(duration) {
     if (!monitorVisible() || !ready()) return;
-    monitorRequest?.abort();
-    monitorRequest = null;
     const id = ++monitorWipeId;
     const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     const frameAt = performance.now() + duration;
-    wipePlaying = true;
-    try {
-      await monitorWipe.play(S.show.brand.blue || '#0047AF', async () => {
-        await wait(Math.max(0, frameAt - performance.now()));
-        if (id !== monitorWipeId || await updateProgramImage()) return;
-        await wait(150);
-        if (id === monitorWipeId) await updateProgramImage();
-      });
-    } finally {
-      if (id === monitorWipeId) wipePlaying = false;
-    }
+    // The stream pauses during the wipe; reveal once the new scene's first frames have arrived.
+    await monitorWipe.play(S.show.brand.blue || '#0047AF', () => (id === monitorWipeId ? wait(Math.max(0, frameAt - performance.now()) + 150) : null));
   }
 
   // Device previews: one small frame per camera/screen every 2s while Settings is open.
@@ -2277,7 +2247,8 @@
   if (!TOKEN) lock();
   else {
     connect();
-    pollProgram();
+    syncProgramStream();
+    setInterval(syncProgramStream, 500);
     pollPreview();
   }
 })();

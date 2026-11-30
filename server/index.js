@@ -141,7 +141,8 @@ async function sceneShot(slot, expected) {
   const name = scene();
   if (!name || (slot === 'preview' && expected !== name)) return null;
   const cached = shots[slot];
-  if (cached.name === name && Date.now() - cached.at < 950) return cached.buf;
+  // Shared by every panel (stream ticks every 40ms): ~25 fps max from OBS however many devices watch.
+  if (cached.name === name && Date.now() - cached.at < 30) return cached.buf;
   if (cached.pending) return cached.pendingName === name ? cached.pending : null;
   cached.pendingName = name;
   cached.pending = obs.call('GetSourceScreenshot', { sourceName: name, imageFormat: 'jpg', imageWidth: 640, imageCompressionQuality: 60 }, 1100)
@@ -391,8 +392,27 @@ async function handle(req, res) {
       }
     }
     if (p === '/api/preflight' && req.method === 'GET') return sendJson(res, 200, { checks: await live.preflight() });
-    if ((p === '/api/program.jpg' || p === '/api/preview.jpg') && req.method === 'GET') {
-      const buf = await sceneShot(p === '/api/preview.jpg' ? 'preview' : 'program', url.searchParams.get('scene'));
+    if (p === '/api/program.mjpg' && req.method === 'GET') {
+      // One long response; each part is a frame. Paused frames (no shot) just aren't sent.
+      res.writeHead(200, { 'Content-Type': 'multipart/x-mixed-replace; boundary=ixframe', 'Cache-Control': 'no-store' });
+      let open = true;
+      res.on('close', () => { open = false; });
+      let last = null;
+      while (open) {
+        const buf = await sceneShot('program');
+        // Slow device: drop frames instead of queueing them up.
+        if (buf && buf !== last && !res.writableNeedDrain) {
+          last = buf;
+          res.write(`--ixframe\r\nContent-Type: image/jpeg\r\nContent-Length: ${buf.length}\r\n\r\n`);
+          res.write(buf);
+          res.write('\r\n');
+        }
+        await new Promise((r) => setTimeout(r, 40));
+      }
+      return;
+    }
+    if (p === '/api/preview.jpg' && req.method === 'GET') {
+      const buf = await sceneShot('preview', url.searchParams.get('scene'));
       if (!buf) return res.writeHead(204, { 'Cache-Control': 'no-store' }).end();
       res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store' });
       return res.end(buf);

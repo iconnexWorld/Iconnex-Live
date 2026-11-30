@@ -444,6 +444,23 @@ body[data-ptab=audio] .col-main { width: 100%; }
 .mon-tag i { width: 7px; height: 7px; border-radius: 50%; background: var(--red-soft); }
 .mon-name { bottom: 12px; font-size: 14px; }
 .mon-empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #5A5A60; font-size: 13px; }
+.mon-big-btn { position: absolute; top: 10px; right: 10px; z-index: 3; width: 36px; height: 36px; border-radius: 10px; background: rgba(0,0,0,.6); color: #fff; display: flex; align-items: center; justify-content: center; }
+.mon-scenes { display: none; }
+/* Big monitor: full screen picture with a scene strip under it */
+body.mon-big { overflow: hidden; }
+body.mon-big .view-live { animation: none; transform: none; }
+body.mon-big .sec-monitor { position: fixed; inset: 0; z-index: 40; aspect-ratio: auto; border-radius: 0; background: #000; box-shadow: none; display: flex; flex-direction: column; gap: 12px; padding: 16px 16px max(16px, env(safe-area-inset-bottom)); }
+body.mon-big #programImg { position: static; flex: 1; min-height: 0; object-fit: contain; }
+body.mon-big .mon-tag { top: 28px; left: 28px; }
+body.mon-big .mon-name { display: none; }
+body.mon-big .mon-big-btn { top: 24px; right: 24px; }
+body.mon-big .mon-big-btn svg path { d: path("M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"); }
+body.mon-big .mon-scenes { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.mon-scenes button { min-height: 48px; padding: 0 18px; border-radius: 12px; background: var(--raise); color: var(--text); font-size: 15px; font-weight: 600; }
+.mon-scenes button.program { background: var(--red); color: #fff; }
+.mon-scenes button.preview { box-shadow: inset 0 0 0 2px var(--green); }
+.mon-scenes button.take { background: var(--green); color: #04210F; }
+.mon-scenes button:disabled { opacity: .4; }
 .safe { width: 100%; height: 56px; border-radius: 18px; box-shadow: inset 0 0 0 1.5px var(--amber); color: #FCD34D; display: flex; align-items: center; justify-content: center; gap: 10px; font-size: 15px; font-weight: 600; }
 .safe.on { background: var(--amber); color: #1A1206; }
 
