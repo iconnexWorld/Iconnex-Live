@@ -512,7 +512,7 @@
       const sceneView = ui.tab === 'live' && ui.ptab === 'scene' && !ui.booth;
       const showStart = sceneView && ready() && !L.stream.active;
       paint('rehearsal', (showStart ? `<button class="btn ghost" data-act="rehearsalStart"
-        ${L.record.active || L.safe.active || L.install.running || ui.rehearsalBusy ? 'disabled' : ''}>เริ่มซ้อมออกงาน</button>` : '')
+        ${L.record.active || L.safe.active || L.install.running || ui.rehearsalBusy ? 'disabled' : ''}>เริ่มซ้อมออกงาน <small class="muted">· ทดลองก่อนออกอากาศจริง</small></button>` : '')
         + (sceneView && (running || run?.status === 'failed') ? results : ''), false);
       return;
     }
@@ -611,18 +611,17 @@
         return `<button class="booth-clip ${on ? 'on' : ''}" data-act="playClip" data-v="${esc(c.file)}" ${dis || (bo.busy || on ? 'disabled' : '')}>
           <span class="play" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4l13 8-13 8V4z"/></svg></span>
           <span class="t"><b>${esc(clipTitle(c))}</b><span>${on ? `กำลังเล่นบนจอ${bo.duration ? ` · <span data-booth-left>${boothLeft()}</span>` : ''}` : 'แตะเพื่อเล่นเต็มจอ'}</span></span></button>`;
-      }).join('')}</div>` : '<p class="empty">ยังไม่มีคลิป · เพิ่มได้ในข้อมูลไลฟ์ → คลิป</p>'}
+      }).join('')}</div>` : '<p class="empty">ยังไม่มีคลิป <button class="btn sm ghost" data-act="goto" data-v="info">เพิ่มคลิปในคลัง</button></p>'}
       ${bo.busy ? '<p class="booth-busy" role="status"><i></i>OBS กำลังเตรียมคลิป…</p>' : ''}
       ${playing ? `<button class="btn booth-back" data-act="boothReturn" ${dis}>หยุดคลิป · กลับฉากเดิม</button>` : ''}
       ${bo.error && !ui.booth ? `<p class="small booth-error" role="alert">${esc(bo.error)}</p>` : ''}</section>`;
     paint('sceneProgram', `<div class="scene-program" data-on-air="${L.stream.active}"><span>${L.stream.active ? 'กำลังออกอากาศ' : 'Program ใน OBS'}</span><b>${connected() ? esc(sceneName(L.program)) : 'ออฟไลน์'}</b></div>`);
     paint('sceneControls', `
       <div class="card-title"><div class="t"><b>${ui.booth ? 'ควบคุมบูธ' : 'Scene'}</b><span>${L.studio && !ui.booth ? 'แตะเพื่อเตรียม แล้วกด TAKE' : 'แตะเพื่อขึ้นจอทันที'}${ui.booth ? '' : `<span class="opt"> · คีย์ลัด 1–${presets.length}</span>`}</span></div>
-        <div class="scene-actions">
-          ${ui.booth ? '' : `<button class="btn ghost scene-edit-btn" data-act="studio" aria-pressed="${L.studio}" ${dis}>Preview ก่อน</button>`}
-          <button class="btn ghost scene-edit-btn" data-act="boothView" aria-pressed="${ui.booth}">ออกบูธ</button>
-          ${ui.booth ? '' : `<button class="btn ghost scene-edit-btn" data-act="editScenes" aria-controls="sceneSetup" ${dis}>แก้ฉาก</button>`}
-        </div></div>
+        <div class="seg sm scene-mode" role="group" aria-label="โหมดสลับฉาก">${[['now', 'ขึ้นจอทันที'], ['preview', 'Preview ก่อน'], ['booth', 'บูธ']].map(([id, t]) => {
+          const on = id === (ui.booth ? 'booth' : L.studio ? 'preview' : 'now');
+          return `<button class="${on ? 'on' : ''}" data-act="sceneMode" data-v="${id}" aria-pressed="${on}" ${id === 'booth' || on ? '' : dis}>${t}</button>`;
+        }).join('')}</div></div>
       ${ui.booth ? boothControls(dis) : `
       <div class="scene-grid">${presets.map(tile).join('')}</div>
       ${custom.length ? `<section class="custom-scenes" aria-labelledby="customScenesTitle"><h3 id="customScenesTitle">ฉากกำหนดเอง</h3><div class="scene-grid">${custom.map(tile).join('')}</div></section>` : ''}
@@ -1203,9 +1202,8 @@
           <ul class="setup-list">${people || '<li class="muted">ยังไม่มีผู้พูด</li>'}</ul>
           <div class="row wrap"><button class="btn sm" data-act="spAddHere">+ เพิ่มผู้พูด</button><button class="btn sm ghost" data-act="goto" data-v="info">แก้ชื่อและตำแหน่ง</button></div></div>
         <div class="card setup-card"><h3>คลิป · ลำดับรายการ</h3>
-          <span class="small">${clips.length ? `คลัง ${clips.length} คลิป` : 'ยังไม่มีคลิป'} · ลากไฟล์มาวางในแท็บข้อมูลไลฟ์ได้</span>
-          <div class="row wrap"><button class="btn sm" data-act="pickWaitingClip" data-v="booth" ${ui.waitingClipProgress || offline ? 'disabled' : ''}>${ui.waitingClipProgress || '+ เพิ่มคลิป'}</button>
-          <button class="btn sm ghost" data-act="importClipFolder" ${ui.waitingClipProgress || offline ? 'disabled' : ''}>ดึงจากโฟลเดอร์</button></div>
+          <span class="small">${clips.length ? `คลัง ${clips.length} คลิป` : 'ยังไม่มีคลิป'}</span>
+          <button class="btn sm ghost" data-act="goto" data-v="info">จัดการคลังคลิป</button>
           <span class="small">${steps.length ? `${steps.length} ช่วง · ${running ? 'ตอนนี้' : 'เริ่มที่'}: ${esc(nextName)}` : 'ยังไม่ได้วางลำดับรายการ'}</span>
           <button class="btn sm ghost" data-act="goto" data-v="rundown">เปิดลำดับรายการ</button></div>
       </div>`);
@@ -1576,9 +1574,10 @@
         ui.clipUploadUse = v === 'booth' ? 'booth' : 'waiting';
         $('waitingClipFile').click();
         break;
-      case 'boothView':
-        ui.booth = !ui.booth;
+      case 'sceneMode':
+        ui.booth = v === 'booth';
         localStorage.setItem('ix-booth', ui.booth ? '1' : '0');
+        if (!ui.booth && S.live.studio !== (v === 'preview')) act('studio', { on: v === 'preview' });
         break;
       case 'boothSettings':
         ui.tab = 'live';
@@ -1646,20 +1645,6 @@
         onTab();
         break;
       case 'tool': ui.tool = v; break;
-      case 'editScenes': {
-        const L = S.live;
-        if (!ui.customSceneId) {
-          const prepared = L.studio && L.preview !== L.program ? L.preview : null;
-          ui.customSceneId = prepared || (!L.stream.active && !L.record.active ? L.program : '') || '';
-          renderSceneSetup();
-        }
-        const setup = $('customSceneSetup');
-        if (!setup) break;
-        ui.customSceneOpen = setup.open = true;
-        setup.querySelector('summary').focus({ preventScroll: true });
-        setup.scrollIntoView({ block: 'start' });
-        break;
-      }
       case 'manualScene': {
         if (ui.customSceneSaving) break;
         const on = !S.scenes.find((scene) => scene.id === v)?.manual;

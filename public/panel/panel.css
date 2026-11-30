@@ -191,9 +191,6 @@ body[data-tab=settings] .view-settings { display: flex; }
 .scene-program span { font-size: 13px; color: var(--muted2); }
 .scene-program b { font-size: 18px; }
 .scene-controls { display: grid; gap: 12px; }
-.scene-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.scene-edit-btn { height: 44px; }
-.scene-edit-btn[aria-pressed=true] { color: #BBF7D0; box-shadow: inset 0 0 0 1px var(--green); }
 .booth-controls, .clip-library-row { display: grid; gap: 14px; }
 .booth-controls > *, .booth-now > *, .booth-clip, .booth-step > *, .booth-clip-list li { min-width: 0; }
 .booth-step .booth-queue { margin: 0; padding: 0; list-style: none; }
@@ -581,8 +578,7 @@ body[data-tab=live]:not([data-ptab=audio]) .view-setup { display: flex; }
   .phone-modes button { min-height: 44px; padding-inline: 18px; }
   .sec-monitor, .sec-safe, .tools > .seg, .card-title .opt { display: none !important; }
   .sec-scenes .card-title { align-items: stretch; flex-direction: column; gap: 8px; }
-  .sec-scenes .scene-actions { gap: 6px; }
-  .sec-scenes .scene-actions .btn { padding-inline: 10px; }
+  .seg.scene-mode button { flex: 1; min-height: 44px; padding-inline: 8px; }
   .scene-transitions { flex: 1 0 100%; }
   .promo-preview { grid-template-columns: clamp(92px, 30vw, 120px) minmax(0, 1fr); }
   .seg.scene-transitions button { flex: 1; min-height: 44px; padding-inline: 8px; }
