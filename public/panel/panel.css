@@ -731,6 +731,8 @@ button:not(:disabled):active { transform: scale(.97); }
 .template-actions { flex-wrap: wrap; }
 .template-actions .btn { text-decoration: none; display: inline-flex; align-items: center; }
 .partner-entry { border-radius: 16px; background: var(--raise); }
+/* Fields sit on the raised card, so give them the page colour or they vanish */
+.partner-entry :is(input[type=text], input[type=url], input[type=email], textarea) { background: var(--bg); }
 .partner-company { padding: 0 16px 12px; }
 .partner-company summary { padding: 8px 0; color: var(--muted2); cursor: pointer; }
 .partner-company .group { padding-top: 8px; }
