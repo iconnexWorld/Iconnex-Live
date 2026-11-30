@@ -1163,9 +1163,11 @@
     const ov = sh.overlays;
     const ovRow = (key, label, sub = '') => `<button class="ov-row" data-act="overlay" data-v="${key}" data-on="${ov[key] ? 0 : 1}" aria-pressed="${!!ov[key]}"><span>${label}${sub ? `<small>${sub}</small>` : ''}</span>${sw(ov[key])}</button>`;
     const linked = st.devices.mics.some((m) => m.speakerId);
-    const cams = st.devices.cameras.map((c) => `<li><b>${esc(c.name)}</b><span class="small muted">${L.down?.includes(c.id) ? 'ไม่มีภาพ' : 'หลัก · สนทนา · นำเสนอ'}</span></li>`).join('');
+    const onAir = L.stream.active || L.record.active;
+    const del = (kind, dev) => `<button class="btn icon ghost" data-act="devDel" data-kind="${kind}" data-v="${dev.id}" aria-label="ลบ ${esc(dev.name)}" title="${onAir ? 'ลบระหว่างไลฟ์หรืออัดไม่ได้' : 'ลบ'}" ${can && !onAir ? '' : 'disabled'}>${icon(IC.trash, 18)}</button>`;
+    const cams = st.devices.cameras.map((c) => `<li><b>${esc(c.name)}</b><span class="small muted">${L.down?.includes(c.id) ? 'ไม่มีภาพ' : 'หลัก · สนทนา · นำเสนอ'}</span>${del('camera', c)}</li>`).join('');
     const mics = st.devices.mics.map((m) => `<li><b>${esc(m.name)}</b><select data-mic-sp="${m.id}" aria-label="ผู้พูดของ ${esc(m.name)}">
-        <option value="">ไม่ผูกผู้พูด</option>${sh.speakers.map((sp) => `<option value="${esc(sp.id)}" ${sp.id === m.speakerId ? 'selected' : ''}>${esc(sp.name)}</option>`).join('')}</select></li>`).join('');
+        <option value="">ไม่ผูกผู้พูด</option>${sh.speakers.map((sp) => `<option value="${esc(sp.id)}" ${sp.id === m.speakerId ? 'selected' : ''}>${esc(sp.name)}</option>`).join('')}</select>${del('mic', m)}</li>`).join('');
     const people = sh.speakers.map((sp) => `<li><b>${esc(sp.name)}</b><span class="small muted">${esc(sp.role)}</span></li>`).join('');
     const clips = sh.waitingClips || [];
     const steps = sh.rundown?.steps || [];

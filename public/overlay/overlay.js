@@ -265,7 +265,7 @@
     if (presFull()) { pos = `right:${1920 - PRES_CIRCLE.x + 32}px;bottom:calc(var(--dock) + 32px)`; cls = 'compact'; }
     if (!manualLayout() && SCENE === 'talk') {
       cls = 'compact';
-      if (talkColumn()) { pos = 'right:40px;top:420px;width:280px'; cls += ' stack'; }
+      if (talkColumn()) { pos = 'right:40px;top:max(420px, calc(160px + var(--client-h)));width:280px'; cls += ' stack'; }
       else pos = `right:${card ? 448 : 48}px;bottom:calc(var(--dock) + ${card ? 24 : 14}px)`;
     }
     return { url: S.show.info.promoUrl, cap: S.show.info.promoCaption, pos, cls };
@@ -280,9 +280,7 @@
     let low = false;
     if (!manualLayout() && SCENE === 'talk') pos = 'right:40px;top:136px;width:280px';
     else if (SCENE === 'main') {
-      const qr = S.show.overlays.qr && S.show.info.promoUrl;
-      const bottom = (cardShown() ? 268 : 40) + (qr ? 172 : 0);
-      pos = `right:48px;bottom:calc(var(--dock) + ${bottom}px);width:460px`;
+      pos = `right:48px;bottom:calc(var(--dock) + ${cardShown() ? 268 : 40}px + var(--promo-gap));width:460px`;
       low = true;
     }
     const t = (v) => String(v || '').trim();
@@ -573,7 +571,7 @@
       if (!html && r.el.childElementCount && !r.el.classList.contains('leaving')) {
         // animate out, then empty (unless something new arrived meanwhile)
         r.el.classList.add('leaving');
-        r.leaveTimer = setTimeout(() => { r.el.classList.remove('leaving'); r.el.innerHTML = ''; }, 460);
+        r.leaveTimer = setTimeout(() => { r.el.classList.remove('leaving'); r.el.innerHTML = ''; measureStack(); }, 460);
         continue;
       }
       r.el.classList.remove('leaving');
@@ -582,8 +580,37 @@
       if (r.el.querySelector('[data-rotate]')) startRotate(r.el);
     }
     updateDock();
+    watchStack();
     markSpeaking();
     if (SCENE === 'starting' || SCENE === 'brb') syncCountdown();
+  }
+
+  // Client card and QR stack by their real heights (caption wraps, logo loads late), so they never overlap.
+  const stackRO = new ResizeObserver(measureStack);
+  function measureStack() {
+    const promo = stage.querySelector('[data-region="promo"] .promo');
+    const client = stage.querySelector('[data-region="client"] .client');
+    const gap = promo ? promo.offsetHeight + 16 + 'px' : '0px';
+    const wrap = client?.parentElement;
+    const was = stage.style.getPropertyValue('--promo-gap');
+    if (wrap && !wrap.dataset.placed) {
+      // A card that just appeared starts at its final spot instead of sliding through the QR.
+      wrap.style.transition = 'none';
+      stage.style.setProperty('--promo-gap', gap);
+      void wrap.offsetHeight;
+      wrap.style.transition = '';
+      wrap.dataset.placed = '1';
+    } else {
+      // QR arriving under a shown card: the card glides up first, then the QR pops into the space.
+      if (wrap && promo && was === '0px' && gap !== was) promo.style.animationDelay = '.3s';
+      stage.style.setProperty('--promo-gap', gap);
+    }
+    stage.style.setProperty('--client-h', (client?.offsetHeight || 0) + 'px');
+  }
+  function watchStack() {
+    stackRO.disconnect();
+    for (const el of stage.querySelectorAll('[data-region="promo"] .promo, [data-region="client"] .client')) stackRO.observe(el);
+    measureStack();
   }
 
   // ---- entrance when this scene goes on air ----
