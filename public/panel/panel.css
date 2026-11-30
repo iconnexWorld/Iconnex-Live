@@ -538,7 +538,10 @@ body[data-tool=lt] .pane-lt, body[data-tool=ov] .pane-ov, body[data-tool=text] .
 /* home: show setup grid under the live controls */
 body[data-tab=live]:not([data-ptab=audio]) .view-setup { display: flex; }
 .view-setup { flex-direction: column; gap: 12px; margin-top: 20px; }
-.setup-head { display: flex; align-items: baseline; gap: 12px; }
+.setup-head { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 0 18px; border-radius: 16px; background: var(--card); text-align: left; }
+.setup-head .chev { margin-left: auto; flex: none; color: var(--muted2); transition: transform .2s; }
+body.setup-open .setup-head .chev { transform: rotate(180deg); }
+@media (min-width: 761px) { body:not(.setup-open) #setupGrid { display: none; } }
 .setup-head b { font-size: 19px; }
 /* Masonry: cards of different heights pack into columns without holes */
 .setup-grid { columns: 320px; column-gap: 16px; }
@@ -641,6 +644,8 @@ body[data-tab=live]:not([data-ptab=audio]) .view-setup { display: flex; }
   body[data-ptab=more] .view-live { display: none; }
   body[data-ptab=setup] .view-live, body:not([data-ptab=setup]) .view-setup { display: none !important; }
   .view-setup { margin-top: 0; }
+  .setup-head { pointer-events: none; padding: 0; min-height: 0; background: none; }
+  .setup-head .chev { display: none; }
   .setup-two { grid-template-columns: 1fr; }
   body:not([data-ptab=more]) .view-info, body:not([data-ptab=more]) .view-partner, body:not([data-ptab=more]) .view-settings { display: none !important; }
   body:not([data-ptab=more]) .view-rundown { display: none !important; }

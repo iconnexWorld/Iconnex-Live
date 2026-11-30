@@ -12,6 +12,8 @@
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const body = document.body;
+  // PC: the pre-show setup under the live controls starts folded so the live page stays short.
+  body.classList.toggle('setup-open', localStorage.getItem('ix-setup-open') === '1');
 
   // ---------- state ----------
   let S = null;
@@ -1181,8 +1183,8 @@
     const next = steps[running ? run.index : 0];
     const nextName = next ? (next.type === 'clip' ? clips.find((c) => c.file === next.file)?.name || 'คลิป' : S.scenes.find((x) => x.id === next.scene)?.th || '—') : '';
     paint('viewSetup', `
-      <div class="setup-head"><b>ตั้งค่ารายการ</b><span class="small muted">แก้แล้วขึ้นจอทันที</span></div>
-      <div class="setup-grid">
+      <button class="setup-head" data-act="setupToggle" aria-expanded="${body.classList.contains('setup-open')}" aria-controls="setupGrid"><b>ตั้งค่ารายการ</b><span class="small muted">ข้อมูลงาน ลูกค้า Overlay กล้อง ผู้พูด · แก้แล้วขึ้นจอทันที</span><svg class="chev" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg></button>
+      <div class="setup-grid" id="setupGrid">
         <div class="card setup-card"><h3>หัวข้อ · งาน</h3>
           ${input('data-info', 'topic', sh.info.topic, 'หัวข้อไลฟ์วันนี้', 'เช่น กลยุทธ์บุกตลาดต่างประเทศ 2027', 400)}
           <div class="setup-two">${input('data-event', 'name', ev.name, 'ชื่องาน', 'เช่น Thailand Expo 2026')}${input('data-event', 'place', ev.place, 'สถานที่', 'เช่น ไบเทค บางนา')}</div>
@@ -1667,6 +1669,7 @@
       }
       case 'scene': act('scene', { id: v }); break;
       case 'monBig': body.classList.toggle('mon-big'); break;
+      case 'setupToggle': localStorage.setItem('ix-setup-open', body.classList.toggle('setup-open') ? '1' : '0'); break;
       case 'take': takePreview(); break;
       case 'studio': act('studio', { on: !S.live.studio }); break;
       case 'transition': act('transition', { kind: v }); break;
