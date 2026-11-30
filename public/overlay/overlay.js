@@ -271,18 +271,27 @@
     return { url: S.show.info.promoUrl, cap: S.show.info.promoCaption, pos, cls };
   }, (d) => d ? `<div class="abs promo-wrap dock-follow" style="${d.pos}"><div class="promo ${d.cls} upd a-pop ${IN(350, 'pop')}"><img src="${qrUrl(d.url)}" alt=""><div class="cap"><small>SCAN ME</small>${esc(d.cap || 'สแกนเพื่อดูรายละเอียด')}</div></div></div>` : ''];
 
-  // Client card: under the LIVE badge on Main; in Talk's right column above the QR.
+  // Client card: bottom-right on Main, stacked above the Partner card and QR (partner card is 244px
+  // tall, QR 156px); top-right elsewhere; in Talk's right column above the QR.
   R.client = [() => {
     const c = S.show.client || {};
     if (!S.show.overlays.client || !String(c.name || '').trim()) return null;
-    const pos = !manualLayout() && SCENE === 'talk' ? 'right:40px;top:136px;width:280px' : 'right:48px;top:124px;width:460px';
+    let pos = 'right:48px;top:124px;width:460px';
+    let low = false;
+    if (!manualLayout() && SCENE === 'talk') pos = 'right:40px;top:136px;width:280px';
+    else if (SCENE === 'main') {
+      const qr = S.show.overlays.qr && S.show.info.promoUrl;
+      const bottom = (cardShown() ? 268 : 40) + (qr ? 172 : 0);
+      pos = `right:48px;bottom:calc(var(--dock) + ${bottom}px);width:460px`;
+      low = true;
+    }
     const t = (v) => String(v || '').trim();
     const rows = [['โทร', t(c.phone)], ['LINE', t(c.line)], ['เว็บ', t(c.website)], ['', t(c.contact)]].filter(([, v]) => v);
-    return { name: t(c.name), person: t(c.person), logo: c.logo || '', rows, pos, sm: SCENE === 'talk' };
-  }, (d) => d ? `<div class="abs" style="${d.pos}"><div class="client ${d.sm ? 'sm' : ''} upd a-drop ${IN(160, 'drop')}">
-      ${d.logo ? `<div class="client-logo"><img src="/media/partners/${esc(d.logo)}" alt=""></div>` : ''}
-      <div class="client-text"><small>ลูกค้าของเรา</small><b>${esc(d.name)}</b>${d.person ? `<span class="person">${esc(d.person)}</span>` : ''}</div>
-      ${d.rows.length ? `<ul class="client-rows">${d.rows.map(([k, v]) => `<li>${k ? `<em>${k}</em>` : ''}<span>${esc(v)}</span></li>`).join('')}</ul>` : ''}</div></div>` : ''];
+    return { name: t(c.name), person: t(c.person), logo: c.logo || '', rows, pos, low, sm: SCENE === 'talk' };
+  }, (d) => d ? `<div class="abs client-wrap ${d.low ? 'dock-follow' : ''}" style="${d.pos}"><div class="client ${d.sm ? 'sm' : ''} upd ${IN(160, d.low ? 'right' : 'drop')}">
+      ${d.logo ? `<div class="client-logo ${IN(420, 'pop')}"><img src="/media/partners/${esc(d.logo)}" alt=""></div>` : ''}
+      <div class="client-text ${IN(500, 'right')}"><small>ลูกค้าของเรา</small><b>${esc(d.name)}</b>${d.person ? `<span class="person">${esc(d.person)}</span>` : ''}</div>
+      ${d.rows.length ? `<ul class="client-rows">${d.rows.map(([k, v], i) => `<li class="${IN(620 + i * 90, 'right')}">${k ? `<em>${k}</em>` : ''}<span>${esc(v)}</span></li>`).join('')}</ul>` : ''}</div></div>` : ''];
 
   // Talk background + frames (frames match video holes, so they never move)
   R.talkStage = [() => ({

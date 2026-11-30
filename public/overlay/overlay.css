@@ -92,6 +92,13 @@ img { display: block; }
 
 /* Client card (Main under the LIVE badge, Talk right column): logo + names, then contact rows. */
 .client { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 14px 18px; padding: 18px 22px; border-radius: 14px; background: #fff; box-shadow: 0 6px 24px rgba(0,0,0,.22); border-top: 5px solid var(--blue); }
+/* Idle: a light sweep across the card, then a small hop (offset from the QR's nudge). */
+@keyframes ix-shine { 0%, 82% { transform: translateX(-120%) skewX(-20deg); } 92%, 100% { transform: translateX(320%) skewX(-20deg); } }
+.client-wrap { animation: ix-nudge 18s ease-in-out 10s infinite; }
+.client { position: relative; overflow: hidden; }
+.client::after { content: ''; position: absolute; top: 0; bottom: 0; left: 0; width: 35%; pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgba(30,90,200,.12), transparent);
+  animation: ix-shine 9s ease-in-out 2.5s infinite; transform: translateX(-120%) skewX(-20deg); }
 .client-logo { width: 104px; height: 80px; display: flex; align-items: center; justify-content: center; }
 .client-logo img { max-width: 100%; max-height: 100%; object-fit: contain; }
 .client-text { min-width: 0; display: flex; flex-direction: column; gap: 2px; }

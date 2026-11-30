@@ -6,7 +6,7 @@
 .ix-wipe .w1, .ix-wipe .w2 { position: absolute; inset: 0; transform: translateX(-105%); }
 .ix-wipe .w1 { background: #fff; }
 .ix-wipe .w2 { background: var(--blue); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2.78%; }
-.ix-wipe .w2 .mark { width: 11.46%; aspect-ratio: 1; }
+.ix-wipe .w2 .mascot { width: 21%; aspect-ratio: 1287 / 1222; filter: drop-shadow(0 1.2vh 2vh rgba(0,0,0,.25)); }
 .ix-wipe .w2 .word { width: 18.75%; aspect-ratio: 9; }
 .ix-wipe .w2 .sponsor { width: 16.67%; aspect-ratio: 8 / 3; padding: .83% 1.25%; border-radius: 6% / 16%; background: #fff; box-sizing: border-box; }
 .ix-wipe .w2 .sponsor[hidden] { display: none; }
@@ -14,7 +14,7 @@
 .ix-wipe.play .sponsor { animation: ix-wipe-word 1000ms both; }
 .ix-wipe.play .w1 { animation: ix-wipe-w1 1000ms both; }
 .ix-wipe.play .w2 { animation: ix-wipe-w2 1000ms both; }
-.ix-wipe.play .mark { animation: ix-wipe-mark 1000ms both; }
+.ix-wipe.play .mascot { animation: ix-wipe-mascot 1000ms both; }
 .ix-wipe.play .word { animation: ix-wipe-word 1000ms both; }
 @keyframes ix-wipe-w1 {
   0% { transform: translateX(-105%); animation-timing-function: cubic-bezier(.6,0,.3,1); }
@@ -28,10 +28,13 @@
   72% { transform: translateX(0); animation-timing-function: cubic-bezier(.6,0,.3,1); }
   96%, 100% { transform: translateX(105%); }
 }
-@keyframes ix-wipe-mark {
-  0%, 22% { transform: rotate(-60deg) scale(.7); opacity: 0; }
-  46% { transform: none; opacity: 1; animation-timing-function: ease-in; }
-  100% { transform: rotate(20deg) scale(1.05); opacity: 1; }
+/* Mascot leaps in from lower left, lands with a bounce, then jumps out to the upper right. */
+@keyframes ix-wipe-mascot {
+  0%, 14% { transform: translate(-60%, 45%) rotate(-25deg) scale(.6); opacity: 0; animation-timing-function: cubic-bezier(.2,.8,.3,1); }
+  40% { transform: translate(0, -8%) rotate(4deg) scale(1.06); opacity: 1; animation-timing-function: ease-in-out; }
+  52% { transform: none; opacity: 1; }
+  68% { transform: translateY(-3%); opacity: 1; animation-timing-function: cubic-bezier(.5,0,.8,.4); }
+  100% { transform: translate(70%, -90%) rotate(18deg) scale(.9); opacity: 1; }
 }
 @keyframes ix-wipe-word {
   0%, 30% { transform: translateY(16px); opacity: 0; }

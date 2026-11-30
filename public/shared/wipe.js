@@ -3,7 +3,7 @@ function mountLogoWipe(container) {
   const layer = document.createElement('div');
   layer.className = 'ix-wipe';
   layer.setAttribute('aria-hidden', 'true');
-  layer.innerHTML = '<div class="w1"></div><div class="w2"><img class="mark" src="/brand/mark-white.png" alt=""><img class="word" src="/brand/wordmark-white.png" alt=""><div class="sponsor"><img alt=""></div></div>';
+  layer.innerHTML = '<div class="w1"></div><div class="w2"><img class="mascot" src="/shared/mascot.webp" alt=""><img class="word" src="/brand/wordmark-white.png" alt=""><div class="sponsor"><img alt=""></div></div>';
   layer.querySelector('.sponsor').hidden = true;
   container.appendChild(layer);
   layer.addEventListener('animationend', (event) => {

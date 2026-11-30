@@ -47,7 +47,7 @@ export class BoothPlayback {
   onAir() {
     const active = this.current ?? this.cueing;
     if (!active) return null;
-    return { mode: active.mode === 'script' ? 'insert' : active.mode, name: active.clip.name, startedAt: active.startedAt, duration: active.duration,
+    return { mode: active.mode === 'script' || active.mode === 'clip' ? 'insert' : active.mode, name: active.clip.name, startedAt: active.startedAt, duration: active.duration,
       ...(active.mode === 'script' ? { remainingMs: this.live.rundown?.run?.remainingMs, scripted: true } : {}) };
   }
 
@@ -99,7 +99,7 @@ export class BoothPlayback {
 
   clips(mode, file) {
     const { show } = this.live.store;
-    const ids = mode === 'loop' ? show.booth.loop : mode === 'script' || show.booth.inserts.includes(file) ? [file] : [];
+    const ids = mode === 'loop' ? show.booth.loop : mode === 'script' || mode === 'clip' || show.booth.inserts.includes(file) ? [file] : [];
     const catalog = new Map(show.waitingClips.filter((clip) => FILE.test(clip.file)).map((clip) => [clip.file, clip]));
     return ids.map((id) => catalog.get(id)).filter(Boolean);
   }

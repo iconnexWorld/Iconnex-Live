@@ -601,6 +601,20 @@
     const camStrip = pickCamera || pickScreen ? `<div class="cam-strip">
       ${pickCamera ? pickRow('กล้อง', cameraScenes.map((s) => s.th).join(' และ '), cameras, L.layout?.camera?.id, 'camera') : ''}
       ${pickScreen ? pickRow('จอแชร์', 'หน้านำเสนอ', screens, L.layout?.screen?.id, 'screen') : ''}</div>` : '';
+    // Clip scene: any library clip full screen, mics paused, back to the previous scene when it ends.
+    const bo = L.booth || {};
+    const playing = bo.mode === 'clip' ? bo.file : '';
+    const clipStrip = `<section class="custom-scenes clip-scene" aria-labelledby="clipSceneTitle">
+      <div class="booth-section-head"><h3 id="clipSceneTitle">เปิดคลิป</h3><span>เต็มจอ · ไมค์พัก · จบแล้วกลับฉากเดิมเอง</span></div>
+      ${(sh.waitingClips || []).length ? `<div class="booth-clips">${sh.waitingClips.map((c) => {
+        const on = playing === c.file;
+        return `<button class="booth-clip ${on ? 'on' : ''}" data-act="playClip" data-v="${esc(c.file)}" ${dis || (bo.busy || on ? 'disabled' : '')}>
+          <span class="play" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4l13 8-13 8V4z"/></svg></span>
+          <span class="t"><b>${esc(clipTitle(c))}</b><span>${on ? `กำลังเล่นบนจอ${bo.duration ? ` · <span data-booth-left>${boothLeft()}</span>` : ''}` : 'แตะเพื่อเล่นเต็มจอ'}</span></span></button>`;
+      }).join('')}</div>` : '<p class="empty">ยังไม่มีคลิป · เพิ่มได้ในข้อมูลไลฟ์ → คลิป</p>'}
+      ${bo.busy ? '<p class="booth-busy" role="status"><i></i>OBS กำลังเตรียมคลิป…</p>' : ''}
+      ${playing ? `<button class="btn booth-back" data-act="boothReturn" ${dis}>หยุดคลิป · กลับฉากเดิม</button>` : ''}
+      ${bo.error && !ui.booth ? `<p class="small booth-error" role="alert">${esc(bo.error)}</p>` : ''}</section>`;
     paint('sceneProgram', `<div class="scene-program" data-on-air="${L.stream.active}"><span>${L.stream.active ? 'กำลังออกอากาศ' : 'Program ใน OBS'}</span><b>${connected() ? esc(sceneName(L.program)) : 'ออฟไลน์'}</b></div>`);
     paint('sceneControls', `
       <div class="card-title"><div class="t"><b>${ui.booth ? 'ควบคุมบูธ' : 'Scene'}</b><span>${L.studio && !ui.booth ? 'แตะเพื่อเตรียม แล้วกด TAKE' : 'แตะเพื่อขึ้นจอทันที'}${ui.booth ? '' : `<span class="opt"> · คีย์ลัด 1–${presets.length}</span>`}</span></div>
@@ -612,7 +626,7 @@
       ${ui.booth ? boothControls(dis) : `
       <div class="scene-grid">${presets.map(tile).join('')}</div>
       ${custom.length ? `<section class="custom-scenes" aria-labelledby="customScenesTitle"><h3 id="customScenesTitle">ฉากกำหนดเอง</h3><div class="scene-grid">${custom.map(tile).join('')}</div></section>` : ''}
-      ${camStrip}${cdStrip}
+      ${clipStrip}${camStrip}${cdStrip}
       <details class="scene-options" id="sceneOptions" ${ui.sceneOptions ? 'open' : ''}><summary>ตั้งค่าการสลับฉาก · ${esc({ wipe: 'Logo Wipe', fade: 'Fade', cut: 'Cut' }[sh.transition])}</summary>
         <div><div class="seg sm scene-transitions" role="group" aria-label="Transition">${trans}</div>${audioFade}
         ${(custom.length || presets.some((s) => s.manual)) && sh.transition === 'wipe' ? '<span class="small muted">ฉากที่จัดเองใน OBS ใช้ Fade เมื่อเลือก Logo Wipe</span>' : ''}</div></details>`}`);
@@ -652,6 +666,7 @@
     const [title, sub, next] = {
       interview: ['สัมภาษณ์', 'กล้องเต็มจอ · โลโก้คู่ Partner · ป้ายชื่อ', 'กดคลิปแทรกได้ทุกเมื่อ ระบบพักไมค์ให้เอง'],
       insert: ['คลิปแทรก', clip, 'จบคลิปแล้วกลับสัมภาษณ์เอง ไมค์กลับมาเอง'],
+      clip: ['เปิดคลิป', clip, 'จบคลิปแล้วกลับฉากเดิมเอง ไมค์กลับมาเอง'],
       loop: ['วนคลิป', at ? `${at} / ${loop.length} · ${clip}` : clip, 'วนไปเรื่อยๆ จนกว่าจะกด สัมภาษณ์'],
       safe: ['Safe', 'ภาพพัก · ไมค์ปิดทั้งหมด', 'กด ออกจาก Safe เพื่อกลับฉากเดิม'],
       other: [connected() ? sceneName(L.program) : 'ออฟไลน์', 'ฉากปกติ ไม่ใช่ฉากบูธ', 'กด สัมภาษณ์ เพื่อขึ้นกล้องเต็มจอ']
@@ -1596,7 +1611,8 @@
         act(b.dataset.act);
         break;
       case 'boothInsert':
-        act('boothInsert', { file: v });
+      case 'playClip':
+        act(b.dataset.act, { file: v });
         break;
       case 'boothDisplays':
         try { ui.boothDisplays = (await api('/api/booth-displays')).monitors; }

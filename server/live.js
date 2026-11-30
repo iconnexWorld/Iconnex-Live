@@ -804,14 +804,14 @@ export class Live {
   async action(a, rehearsalRun) {
     if (this.rundown?.active || this.rundown?.busy) {
       if (a.type === 'safe' && a.on) this.rundown.stop('เปิด Safe · คืนการควบคุมแล้ว');
-      else if (['scene', 'take', 'studio', 'boothLoop', 'boothInsert', 'boothReturn', 'boothTalk',
+      else if (['scene', 'take', 'studio', 'boothLoop', 'boothInsert', 'playClip', 'boothReturn', 'boothTalk',
         'rehearsalEnd', 'rehearsalAuto', 'countdown', 'rundownSave'].includes(a.type)) {
         throw new Error('กดหยุดสคริปต์ก่อนเปลี่ยนฉากหรือแก้ลำดับ');
       }
     }
     if (this.autoRehearsal && this.state.rehearsal === this.autoRehearsal.session && rehearsalRun !== this.autoRehearsal && [
       'scene', 'take', 'studio', 'record', 'safe', 'countdown', 'mute', 'rehearsalEnd',
-      'boothLoop', 'boothInsert', 'boothReturn', 'boothTalk'
+      'boothLoop', 'boothInsert', 'playClip', 'boothReturn', 'boothTalk'
     ].includes(a.type)) throw new Error('รอให้ซ้อมอัตโนมัติจบ หรือกดหยุดทดสอบ');
     if (this.state.install?.running && ['scene', 'take', 'studio', 'stream', 'record', 'safe', 'rehearsalStart', 'rehearsalEnd'].includes(a.type)) {
       throw new Error('รอให้ติดตั้ง Scene เสร็จก่อน');
@@ -906,9 +906,11 @@ export class Live {
       }
       case 'boothLoop':
       case 'boothInsert':
-        if (!this.state.installed || this.state.install.running) throw new Error('เชื่อมต่อ OBS และติดตั้ง Scene ก่อนเล่นคลิปบูธ');
+      case 'playClip':
+        if (!this.state.installed || this.state.install.running) throw new Error('เชื่อมต่อ OBS และติดตั้ง Scene ก่อนเล่นคลิป');
         if (this.state.safe.active || this.safeChange) throw new Error('ออกจาก Safe ก่อนเล่นคลิป');
-        return this.booth.start(a.type === 'boothLoop' ? 'loop' : 'insert', a.file);
+        // playClip: any library clip, full screen once, then back to the scene it left.
+        return this.booth.start({ boothLoop: 'loop', boothInsert: 'insert', playClip: 'clip' }[a.type], a.file);
       case 'boothReturn':
         return this.booth.returnToInterview();
       case 'boothTalk':

@@ -88,6 +88,19 @@ test('Booth insert cues first, pauses microphones, and restores them after retur
     < events.findIndex(([type, name, value]) => type === 'mute' && name === 'mic' && value === false));
 });
 
+test('Clip scene plays any library clip once and returns to the scene it left', async () => {
+  const { booth, files } = fixture();
+  assert.throws(() => booth.start('insert', next.file), /เลือกคลิปแทรก/);
+  await booth.start('clip', next.file);
+  const deck = BOOTH_DECKS[0];
+  assert.equal(await booth.program(), deck.obs);
+  assert.equal(booth.onAir().mode, 'insert');
+  files.set(deck.input, 'ended');
+  await booth.poll();
+  assert.equal(booth.current, null);
+  assert.equal(await booth.program(), TALK);
+});
+
 test('Booth loop skips a broken clip and prepares the next clip on the other deck', async () => {
   const { booth, muted, events, files } = fixture();
   await booth.start('loop');
