@@ -192,6 +192,8 @@ body[data-tab=settings] .view-settings { display: flex; }
 .scene-program[data-on-air=true] { border-color: var(--red-soft); }
 .scene-program span { font-size: 13px; color: var(--muted2); }
 .scene-program b { font-size: 18px; }
+.scene-program .rehearsal-start { margin-left: auto; }
+.scene-program .mon-open { display: none; }
 .scene-controls { display: grid; gap: 12px; }
 .booth-controls, .clip-library-row { display: grid; gap: 14px; }
 .booth-controls > *, .booth-now > *, .booth-clip, .booth-step > *, .booth-clip-list li { min-width: 0; }
@@ -597,7 +599,6 @@ body.setup-open .setup-head .chev { transform: rotate(180deg); }
 @media (max-width: 760px) {
   .app { padding: max(16px, env(safe-area-inset-top)) 16px calc(76px + env(safe-area-inset-bottom)); gap: 12px; }
   body[data-tab=live] .app { padding-bottom: calc(128px + env(safe-area-inset-bottom)); }
-  #rehearsal .btn small { display: none; }
   .rehearsal-phone-record { display: inline-flex; justify-self: start; }
   .topbar { display: none; }
   .phone-head { display: flex; flex-direction: column; gap: 14px; }
@@ -623,6 +624,10 @@ body.setup-open .setup-head .chev { transform: rotate(180deg); }
   body[data-tab=live]:not([data-ptab=audio]) .phone-modes { display: inline-flex; align-self: flex-start; }
   .phone-modes button { min-height: 44px; padding-inline: 18px; }
   .sec-monitor, .sec-safe, .tools > .seg, .card-title .opt { display: none !important; }
+  /* Phone: no inline monitor, "ดูจอ" opens the full-screen one */
+  body.mon-big .sec-monitor { display: flex !important; }
+  .scene-program .mon-open { display: inline-flex; }
+  .scene-program .mon-open:first-of-type { margin-left: auto; }
   .sec-scenes .card-title { align-items: stretch; flex-direction: column; gap: 8px; }
   .seg.scene-mode button { flex: 1; min-height: 44px; padding-inline: 8px; }
   .scene-transitions { flex: 1 0 100%; }

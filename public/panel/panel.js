@@ -513,10 +513,8 @@
     if (!L.rehearsal) {
       ui.rehearsalSession = null;
       const sceneView = ui.tab === 'live' && ui.ptab === 'scene' && !ui.booth;
-      const showStart = sceneView && ready() && !L.stream.active;
-      paint('rehearsal', (showStart ? `<button class="btn ghost" data-act="rehearsalStart"
-        ${L.record.active || L.safe.active || L.install.running || ui.rehearsalBusy ? 'disabled' : ''}>เริ่มซ้อมออกงาน <small class="muted">· ทดลองก่อนออกอากาศจริง</small></button>` : '')
-        + (sceneView && (running || run?.status === 'failed') ? results : ''), false);
+      // The start button lives in the Scene card's Program bar (renderScenes); only results show here.
+      paint('rehearsal', sceneView && (running || run?.status === 'failed') ? results : '', false);
       return;
     }
     if (ui.rehearsalSession !== L.rehearsal.startedAt) {
@@ -622,7 +620,9 @@
       const isP = L.program === s.id, isV = L.studio && L.preview === s.id && !isP;
       return `<button class="${isP ? 'program' : ''} ${isV ? 'preview' : ''}" data-act="scene" data-v="${esc(s.id)}" ${s.id === 'waiting' && !L.waitingInstalled ? 'disabled' : dis}>${esc(s.th)}</button>`;
     }).join('') + (L.studio ? `<button class="take" data-act="take" ${dis}>TAKE</button>` : ''));
-    paint('sceneProgram', `<div class="scene-program" data-on-air="${L.stream.active}"><span>${L.stream.active ? 'กำลังออกอากาศ' : 'Program ใน OBS'}</span><b>${connected() ? esc(sceneName(L.program)) : 'ออฟไลน์'}</b></div>`);
+    const rehearsalStart = !L.rehearsal && !ui.booth && ready() && !L.stream.active
+      ? `<button class="btn ghost sm rehearsal-start" data-act="rehearsalStart" title="ทดลองก่อนออกอากาศจริง" ${L.record.active || L.safe.active || L.install.running || ui.rehearsalBusy ? 'disabled' : ''}>เริ่มซ้อมออกงาน</button>` : '';
+    paint('sceneProgram', `<div class="scene-program" data-on-air="${L.stream.active}"><span>${L.stream.active ? 'กำลังออกอากาศ' : 'Program ใน OBS'}</span><b>${connected() ? esc(sceneName(L.program)) : 'ออฟไลน์'}</b>${rehearsalStart}${ready() && !ui.booth ? '<button class="btn ghost sm mon-open" data-act="monBig">ดูจอ</button>' : ''}</div>`);
     paint('sceneControls', `
       <div class="card-title"><div class="t"><b>${ui.booth ? 'ควบคุมบูธ' : 'Scene'}</b><span>${L.studio && !ui.booth ? 'แตะเพื่อเตรียม แล้วกด TAKE' : 'แตะเพื่อขึ้นจอทันที'}${ui.booth ? '' : `<span class="opt"> · คีย์ลัด 1–${presets.length}</span>`}</span></div>
         <div class="seg sm scene-mode" role="group" aria-label="โหมดสลับฉาก">${[['now', 'ขึ้นจอทันที'], ['preview', 'Preview ก่อน'], ['booth', 'บูธ']].map(([id, t]) => {
@@ -1175,7 +1175,6 @@
     const cams = st.devices.cameras.map((c) => `<li><b>${esc(c.name)}</b><span class="small muted">${L.down?.includes(c.id) ? 'ไม่มีภาพ' : 'หลัก · สนทนา · นำเสนอ'}</span>${del('camera', c)}</li>`).join('');
     const mics = st.devices.mics.map((m) => `<li><b>${esc(m.name)}</b><select data-mic-sp="${m.id}" aria-label="ผู้พูดของ ${esc(m.name)}">
         <option value="">ไม่ผูกผู้พูด</option>${sh.speakers.map((sp) => `<option value="${esc(sp.id)}" ${sp.id === m.speakerId ? 'selected' : ''}>${esc(sp.name)}</option>`).join('')}</select>${del('mic', m)}</li>`).join('');
-    const people = sh.speakers.map((sp) => `<li><b>${esc(sp.name)}</b><span class="small muted">${esc(sp.role)}</span></li>`).join('');
     const clips = sh.waitingClips || [];
     const steps = sh.rundown?.steps || [];
     const run = L.rundown;
@@ -1208,7 +1207,7 @@
           <div class="row wrap"><button class="btn sm" data-act="devAdd" data-v="camera" ${can ? '' : 'disabled'}>+ กล้อง</button><button class="btn sm" data-act="devAdd" data-v="mic" ${can ? '' : 'disabled'}>+ ไมค์</button>
           <button class="btn sm ghost" data-act="goto" data-v="settings">เลือกอุปกรณ์</button></div></div>
         <div class="card setup-card"><h3>ผู้พูด</h3>
-          <ul class="setup-list">${people || '<li class="muted">ยังไม่มีผู้พูด</li>'}</ul>
+          <span class="small">${sh.speakers.length ? `${sh.speakers.length} คน · รายชื่ออยู่ในแท็บป้ายชื่อ` : 'ยังไม่มีผู้พูด'}</span>
           <div class="row wrap"><button class="btn sm" data-act="spAddHere">+ เพิ่มผู้พูด</button><button class="btn sm ghost" data-act="goto" data-v="info">แก้ชื่อและตำแหน่ง</button></div></div>
         <div class="card setup-card"><h3>คลิป · ลำดับรายการ</h3>
           <span class="small">${clips.length ? `คลัง ${clips.length} คลิป` : 'ยังไม่มีคลิป'}</span>
@@ -1668,7 +1667,7 @@
         break;
       }
       case 'scene': act('scene', { id: v }); break;
-      case 'monBig': body.classList.toggle('mon-big'); break;
+      case 'monBig': body.classList.toggle('mon-big'); syncProgramStream(); break;
       case 'setupToggle': localStorage.setItem('ix-setup-open', body.classList.toggle('setup-open') ? '1' : '0'); break;
       case 'take': takePreview(); break;
       case 'studio': act('studio', { on: !S.live.studio }); break;
@@ -2123,7 +2122,7 @@
 
   // Program monitor (iPad / desktop only).
   const monitorWipe = mountLogoWipe($('secMonitor'));
-  const monitorVisible = () => document.visibilityState === 'visible' && ui.tab === 'live' && ui.ptab !== 'audio' && window.innerWidth > 760;
+  const monitorVisible = () => document.visibilityState === 'visible' && ui.tab === 'live' && ui.ptab !== 'audio' && (window.innerWidth > 760 || body.classList.contains('mon-big'));
   let monitorWipeId = 0;
   let previewScene = null, previewUrl = null;
 
