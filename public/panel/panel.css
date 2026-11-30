@@ -402,7 +402,8 @@ body[data-ptab=audio] .col-main { width: 100%; }
 .mixer-fader-row input::-webkit-slider-thumb { appearance: none; width: 19px; height: 19px; margin-top: -6.5px; border: 2px solid #141721; border-radius: 50%; background: var(--track-accent); box-shadow: 0 0 0 1px var(--track-accent); }
 .mixer-fader-row input::-moz-range-track { height: 6px; border-radius: 8px; background: #45495A; }
 .mixer-fader-row input::-moz-range-progress, .mixer-fader-row input::-moz-range-thumb { background: var(--track-accent); }
-.mixer-buttons { grid-area: actions; display: flex; gap: 7px; }
+.mixer-buttons { grid-area: actions; display: flex; flex-wrap: wrap; gap: 7px; }
+.mixer-buttons .btn { white-space: nowrap; flex: none; }
 .mixer-buttons .btn { height: 38px; padding-inline: 10px; border-radius: 8px; background: #2B2E39; }
 .mixer-buttons .mixer-reset { padding-inline: 13px; font: 600 12px/1 'Inter', sans-serif; }
 .ch[data-signal=muted] .mixer-mute { color: #FFB7B7; background: #48252D; box-shadow: inset 0 0 0 1px #77404C; }
@@ -427,7 +428,8 @@ body[data-ptab=audio] .col-main { width: 100%; }
   .mixer-options form { grid-template-columns: minmax(0, 1fr); }
 }
 @container (max-width: 465px) {
-  .ch { grid-template-areas: "track actions" "gain gain" "signal signal" "options options"; gap: 8px 10px; padding: 11px; }
+  .ch { grid-template-areas: "track track" "actions actions" "gain gain" "signal signal" "options options"; gap: 8px 10px; padding: 11px; }
+  .mixer-buttons { justify-content: start; }
   .mixer-fader-row { grid-template-columns: 42px minmax(0, 1fr) 42px; }
   .mixer-fader-row button, .mixer-buttons .btn { height: 42px; }
   .mixer-buttons .btn, .mixer-buttons .mixer-reset { padding-inline: 9px; }
