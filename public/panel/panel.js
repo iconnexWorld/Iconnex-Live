@@ -12,6 +12,14 @@
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const body = document.body;
+  // In-page confirm: OBS docks and some embedded browsers silently block window.confirm().
+  function ask(message) {
+    const dlg = document.getElementById('askDialog');
+    dlg.querySelector('p').textContent = message;
+    dlg.returnValue = '';
+    dlg.showModal();
+    return new Promise((resolve) => dlg.addEventListener('close', () => resolve(dlg.returnValue === 'ok'), { once: true }));
+  }
   // PC: the pre-show setup under the live controls starts folded so the live page stays short.
   body.classList.toggle('setup-open', localStorage.getItem('ix-setup-open') === '1');
 
@@ -47,7 +55,7 @@
     editingSpeaker: null, openCompanies: new Set(), pairing: null, pairNet: 0, devices: null, preflight: null,
     holding: null, waitingClipProgress: '', packageProgress: '', shuttingDown: false, sceneOptions: false, qrDraft: null, qrSaving: false,
     customSceneOpen: false, customSceneName: '', customSceneId: '', customSceneSource: '', customSceneSaving: false,
-    booth: localStorage.getItem('ix-booth') === '1', clipUploadUse: 'waiting', boothDisplays: null,
+    booth: localStorage.getItem('ix-booth') === '1', boothScreenMode: localStorage.getItem('ix-booth-screen') || 'same', boothScreenOwn: '', clipUploadUse: 'waiting', boothDisplays: null,
     rehearsalSession: null, rehearsalStep: 0, rehearsalBusy: false, rundownDraft: null, rundownBusy: false,
     musicBusy: null, musicPreviewSlot: null
   };
@@ -629,10 +637,10 @@
           const on = id === (ui.booth ? 'booth' : L.studio ? 'preview' : 'now');
           return `<button class="${on ? 'on' : ''}" data-act="sceneMode" data-v="${id}" aria-pressed="${on}" ${id === 'booth' || on ? '' : dis}>${t}</button>`;
         }).join('')}</div></div>
-      ${ui.booth ? boothControls(dis) : `
+      ${ui.booth ? boothControls(dis) + (ui.boothSetup ? '' : boothScreenRow()) : `
       <div class="scene-grid">${presets.map(tile).join('')}</div>
       ${custom.length ? `<section class="custom-scenes" aria-labelledby="customScenesTitle"><h3 id="customScenesTitle">ฉากกำหนดเอง</h3><div class="scene-grid">${custom.map(tile).join('')}</div></section>` : ''}
-      ${clipStrip}${camStrip}${cdStrip}
+      ${clipStrip}${boothScreenRow()}${camStrip}${cdStrip}
       <details class="scene-options" id="sceneOptions" ${ui.sceneOptions ? 'open' : ''}><summary>ตั้งค่าการสลับฉาก · ${esc({ wipe: 'Logo Wipe', fade: 'Fade', cut: 'Cut' }[sh.transition])}</summary>
         <div><div class="seg sm scene-transitions" role="group" aria-label="Transition">${trans}</div>${audioFade}
         ${(custom.length || presets.some((s) => s.manual)) && sh.transition === 'wipe' ? '<span class="small muted">ฉากที่จัดเองใน OBS ใช้ Fade เมื่อเลือก Logo Wipe</span>' : ''}</div></details>`}`);
@@ -714,8 +722,19 @@
       </div>`;
   }
 
+  // Venue screen apart from the stream: play / stop row, shown once it is open or playing.
+  function boothScreenRow() {
+    const bs = S.live.boothScreen || {};
+    if (!bs.on && !ui.boothScreenOwn) return '';
+    const n = (S.show.booth?.loop || []).length;
+    const status = bs.on ? (n ? `กำลังวน ${n} คลิป` : 'ยังไม่มีคลิปวน · เลือก "วน" ในตั้งค่าบูธ') : 'หยุดอยู่ · ขึ้นโลโก้';
+    return `<div class="cam-row booth-screen-row"><div class="t"><b>จอบูธ · ไม่ขึ้นไลฟ์</b><span>${status}${ui.boothScreenOwn ? ` · ${esc(ui.boothScreenOwn)}` : ''}</span></div>
+      <button class="btn ${bs.on ? 'ghost' : ''}" data-act="boothScreenPlay" data-on="${bs.on ? 0 : 1}" ${connected() ? '' : 'disabled'}>${bs.on ? 'หยุดวน' : 'เล่นคลิปวน'}</button></div>`;
+  }
+
   function boothSetup(disabled) {
     const { sb, catalog, loop, sponsor, steps, left } = boothState();
+    const ownScreen = ui.boothScreenMode === 'own';
     const clips = [...catalog.values()];
     const head = (done, n, title, hint, optional) => `<div class="booth-step-head"><span class="booth-num ${done ? 'done' : ''}" aria-hidden="true">${done ? '✓' : n}</span>
       <span class="t"><b>${title}${optional ? ' <span class="chip gray">ถ้ามี</span>' : ''}</b><span>${hint}</span></span></div>`;
@@ -749,11 +768,15 @@
           <div class="booth-preview"><span>ตัวอย่างบนจอ</span><div class="booth-preview-frame right"><div class="booth-badge"><span class="live"><i></i>LIVE</span><span class="loc">${location ? esc(location) : 'นาฬิกา'}</span></div></div></div>
         </section>
         <section class="booth-step">
-          ${head(!!ui.boothScreen, 4, 'จอใหญ่หน้างาน', 'จอที่ต่อกับเครื่อง OBS แสดงภาพเดียวกับไลฟ์', true)}
+          ${head(!!(ui.boothScreen || ui.boothScreenOwn), 4, 'จอใหญ่หน้างาน', 'จอที่ต่อกับเครื่อง OBS', true)}
+          <div class="seg sm" role="group" aria-label="จอใหญ่แสดงอะไร">${[['same', 'เหมือนภาพไลฟ์'], ['own', 'คลิปวนแยก · ไม่ขึ้นไลฟ์']].map(([id, t]) =>
+            `<button type="button" class="${ownScreen === (id === 'own') ? 'on' : ''}" data-act="boothScreenMode" data-v="${id}" aria-pressed="${ownScreen === (id === 'own')}">${t}</button>`).join('')}</div>
+          <p class="small muted">${ownScreen ? 'จอใหญ่วนคลิปที่เลือก "วน" ในขั้นที่ 1 · คนดูไลฟ์ไม่เห็น ไลฟ์และสลับฉากได้ตามปกติ' : 'จอใหญ่แสดงภาพเดียวกับที่ส่งไลฟ์'}</p>
           ${ui.boothDisplays ? ui.boothDisplays.length ? `<div class="booth-picks">${ui.boothDisplays.map((m) => {
             const label = `${m.monitorName} · ${m.monitorWidth}×${m.monitorHeight}`;
-            return `<button type="button" class="btn ghost booth-pick" data-act="boothScreen" data-v="${esc(m.monitorIndex)}" data-label="${esc(label)}" aria-pressed="${ui.boothScreen === label}" ${disabled}>${esc(label)}</button>`;
-          }).join('')}</div>${ui.boothScreen ? `<p class="small muted">เปิดภาพ Program บน ${esc(ui.boothScreen)} แล้ว · ปิดได้จากหน้าต่างนั้นใน OBS</p>` : ''}`
+            const picked = ownScreen ? ui.boothScreenOwn === label : ui.boothScreen === label;
+            return `<button type="button" class="btn ghost booth-pick" data-act="${ownScreen ? 'boothScreenOpen' : 'boothScreen'}" data-v="${esc(m.monitorIndex)}" data-label="${esc(label)}" aria-pressed="${picked}" ${disabled}>${esc(label)}</button>`;
+          }).join('')}</div>${!ownScreen && ui.boothScreen ? `<p class="small muted">เปิดภาพ Program บน ${esc(ui.boothScreen)} แล้ว · ปิดได้จากหน้าต่างนั้นใน OBS</p>` : ''}${ownScreen ? boothScreenRow() : ''}`
             : '<p class="empty">OBS ไม่เห็นจอ · ต่อจอแล้วกด ค้นหาจออีกครั้ง</p>' : ''}
           <button class="btn ghost" data-act="boothDisplays" ${disabled}>${ui.boothDisplays ? 'ค้นหาจออีกครั้ง' : 'ค้นหาจอที่ต่อกับ OBS'}</button>
           <button class="ov-row" data-act="boothMonitor" aria-pressed="${!!S.station.boothMonitor}" ${busy ? 'disabled' : ''}><span>เสียงคลิปออกลำโพงบูธ<small>เลือก Monitoring Device ใน OBS ก่อนเปิด</small></span>${sw(S.station.boothMonitor)}</button>
@@ -1494,7 +1517,7 @@
       case 'rundownControl': {
         const type = b.dataset.act;
         if (ui.rundownBusy) break;
-        if (type === 'rundownStart' && v === 'live' && !confirm('รันลำดับนี้บนสตรีมที่กำลังออกอากาศหรือไม่?')) break;
+        if (type === 'rundownStart' && v === 'live' && !await ask('รันลำดับนี้บนสตรีมที่กำลังออกอากาศหรือไม่?')) break;
         if (type === 'rundownStart') clearMusicPreview();
         ui.rundownBusy = true;
         renderRundown();
@@ -1516,7 +1539,7 @@
         await act('rehearsalAutoStop');
         break;
       case 'rehearsalAuto':
-        if (ui.rehearsalBusy || !confirm('เริ่มซ้อมอัตโนมัติหรือไม่? OBS จะสลับฉากและอัดวิดีโอลงเครื่อง')) break;
+        if (ui.rehearsalBusy || !await ask('เริ่มซ้อมอัตโนมัติหรือไม่? OBS จะสลับฉากและอัดวิดีโอลงเครื่อง')) break;
         ui.rehearsalBusy = true;
         render();
         try { await act('rehearsalAuto'); }
@@ -1525,7 +1548,7 @@
       case 'rehearsalRecord': {
         if (!S.live.rehearsal || ui.rehearsalBusy) break;
         const on = !S.live.record.active;
-        if (confirm(on ? 'เริ่มอัดวิดีโอการซ้อมหรือไม่?' : 'หยุดอัดวิดีโอหรือไม่?')) changeOutput('rec', on);
+        if (await ask(on ? 'เริ่มอัดวิดีโอการซ้อมหรือไม่?' : 'หยุดอัดวิดีโอหรือไม่?')) changeOutput('rec', on);
         break;
       }
       case 'rehearsalStart':
@@ -1533,7 +1556,7 @@
         if (ui.rehearsalBusy) break;
         const ending = b.dataset.act === 'rehearsalEnd';
         const stopRecording = ending && S.live.record.active;
-        if (stopRecording && !confirm('หยุดอัดวิดีโอและจบซ้อมหรือไม่?')) break;
+        if (stopRecording && !await ask('หยุดอัดวิดีโอและจบซ้อมหรือไม่?')) break;
         ui.rehearsalBusy = true;
         render();
         try {
@@ -1544,7 +1567,7 @@
         break;
       }
       case 'shutdown':
-        if (offline || ui.shuttingDown || !confirm('ปิดโปรแกรม Iconnex Live บนเครื่อง OBS ตอนนี้หรือไม่? Overlay จะหยุดอัปเดต และ OBS จะยังทำงานต่อ')) break;
+        if (offline || ui.shuttingDown || !await ask('ปิดโปรแกรม Iconnex Live บนเครื่อง OBS ตอนนี้หรือไม่? Overlay จะหยุดอัปเดต และ OBS จะยังทำงานต่อ')) break;
         ui.shuttingDown = true;
         render();
         try {
@@ -1612,6 +1635,19 @@
           toast('เปิดภาพ Program บนจอที่เลือกแล้ว');
         }
         break;
+      case 'boothScreenMode':
+        ui.boothScreenMode = v;
+        localStorage.setItem('ix-booth-screen', v);
+        break;
+      case 'boothScreenOpen':
+        if (await act('boothScreenOpen', { monitorIndex: Number(v) })) {
+          ui.boothScreenOwn = b.dataset.label;
+          toast('เปิดจอบูธแยกแล้ว · ภาพไลฟ์ไม่เปลี่ยน');
+        }
+        break;
+      case 'boothScreenPlay':
+        act('boothScreenPlay', { on: b.dataset.on === '1' });
+        break;
       case 'boothLoop':
       case 'boothTalk':
       case 'boothReturn':
@@ -1636,7 +1672,7 @@
         break;
       case 'pickShowPackage': $('showPackageFile').click(); break;
       case 'deleteWaitingClip':
-        if (!confirm('เอาคลิปออกจากคลังและทุกคิวที่ใช้คลิปนี้?')) break;
+        if (!await ask('เอาคลิปออกจากคลังและทุกคิวที่ใช้คลิปนี้?')) break;
         try { await api(`/api/waiting-clip/${encodeURIComponent(v)}`, { method: 'DELETE' }); }
         catch (error) { toast(error.message, true); }
         break;
@@ -1656,7 +1692,7 @@
       case 'manualScene': {
         if (ui.customSceneSaving) break;
         const on = !S.scenes.find((scene) => scene.id === v)?.manual;
-        if (!on && !confirm('คืนเลย์เอาต์ฉากนี้? ตำแหน่งและสถานะการแสดงของ Source ที่โปรแกรมจัดให้จะกลับตามเลย์เอาต์สำเร็จรูป')) break;
+        if (!on && !await ask('คืนเลย์เอาต์ฉากนี้? ตำแหน่งและสถานะการแสดงของ Source ที่โปรแกรมจัดให้จะกลับตามเลย์เอาต์สำเร็จรูป')) break;
         ui.customSceneSaving = true;
         b.disabled = true;
         const result = await act('manualScene', { id: v, on });
@@ -1705,7 +1741,7 @@
       case 'devDel': {
         const list = b.dataset.kind === 'guest' ? S.show.guests : S.station.devices[{ camera: 'cameras', screen: 'screens', mic: 'mics' }[b.dataset.kind]];
         const dev = list?.find((x) => x.id === v);
-        if (dev && confirm(`ลบ “${dev.name}” จากทุกฉากใน OBS รวมถึงฉากที่จัดเอง?`)) act('deviceRemove', { kind: b.dataset.kind, id: v, everywhere: true });
+        if (dev && await ask(`ลบ “${dev.name}” จากทุกฉากใน OBS รวมถึงฉากที่จัดเอง?`)) act('deviceRemove', { kind: b.dataset.kind, id: v, everywhere: true });
         break;
       }
       case 'lt': {
@@ -1732,7 +1768,7 @@
       }
       case 'spEdit': ui.editingSpeaker = ui.editingSpeaker === v ? null : v; break;
       case 'loadDemoShow':
-        if (!confirm('ใช้ข้อมูลตัวอย่างแทนข้อมูลไลฟ์และ Partner ตอนนี้หรือไม่? ระบบจะสำรองข้อมูลเดิมไว้ในโฟลเดอร์ data')) break;
+        if (!await ask('ใช้ข้อมูลตัวอย่างแทนข้อมูลไลฟ์และ Partner ตอนนี้หรือไม่? ระบบจะสำรองข้อมูลเดิมไว้ในโฟลเดอร์ data')) break;
         try {
           await api('/api/action', { method: 'POST', body: JSON.stringify({ type: 'loadDemoShow' }) });
           ui.editingSpeaker = null;
@@ -1745,17 +1781,17 @@
         if (await act('speakerUpdate', { id: v, name: box.querySelector('[data-sp=name]').value.trim() || 'ไม่มีชื่อ', role: box.querySelector('[data-sp=role]').value.trim() })) ui.editingSpeaker = null;
         break;
       }
-      case 'spDel': if (confirm('ลบผู้พูดคนนี้?')) { act('speakerDelete', { id: v }); ui.editingSpeaker = null; } break;
+      case 'spDel': if (await ask('ลบผู้พูดคนนี้?')) { act('speakerDelete', { id: v }); ui.editingSpeaker = null; } break;
       case 'spMove': act('speakerMove', { id: v, dir: b.dataset.dir }); break;
       case 'pAdd': act('partnerAdd', { name: 'Partner ใหม่' }); break;
       case 'pTier': { const p = S.show.partners.find((x) => x.id === v); act('partnerUpdate', { id: v, tier: p.tier === 'main' ? 'partner' : 'main' }); break; }
       case 'pOn': { const p = S.show.partners.find((x) => x.id === v); act('partnerUpdate', { id: v, on: !p.on }); break; }
-      case 'pDel': if (confirm('ลบ Partner นี้?')) act('partnerDelete', { id: v }); break;
+      case 'pDel': if (await ask('ลบ Partner นี้?')) act('partnerDelete', { id: v }); break;
       case 'pMove': act('partnerMove', { id: v, dir: b.dataset.dir }); break;
       case 'pMode': act('partnerMode', { mode: v }); break;
       case 'pairNet': ui.pairNet = Number(v); break;
       case 'resetToken':
-        if (!confirm('รีเซ็ต token? เครื่องอื่นที่เชื่อมต่ออยู่จะต้องสแกน QR ใหม่')) break;
+        if (!await ask('รีเซ็ต token? เครื่องอื่นที่เชื่อมต่ออยู่จะต้องสแกน QR ใหม่')) break;
         try {
           const r = await api('/api/token/reset', { method: 'POST' });
           TOKEN = r.token;
@@ -1970,7 +2006,7 @@
     if (el.id === 'showPackageFile') {
       const file = el.files[0];
       el.value = '';
-      if (!file || !confirm(`นำเข้า ${file.name} แทนข้อมูลไลฟ์และ Partner ตอนนี้หรือไม่? ระบบจะสำรองข้อมูลเดิมไว้ในโฟลเดอร์ data`)) return;
+      if (!file || !await ask(`นำเข้า ${file.name} แทนข้อมูลไลฟ์และ Partner ตอนนี้หรือไม่? ระบบจะสำรองข้อมูลเดิมไว้ในโฟลเดอร์ data`)) return;
       ui.packageProgress = 'กำลังนำเข้า…';
       render();
       try {
@@ -2084,13 +2120,13 @@
   document.addEventListener('pointercancel', cancelHold);
   document.addEventListener('pointerout', (e) => { if (e.target.closest?.('[data-hold]') && !e.relatedTarget?.closest?.('[data-hold]')) cancelHold(); });
   document.addEventListener('contextmenu', (e) => { if (e.target.closest('[data-hold]')) e.preventDefault(); });
-  document.addEventListener('click', (e) => {
+  document.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-hold]');
     if (!b || b.disabled || e.detail !== 0 || !ready()) return;
     const kind = b.dataset.hold;
     const on = !outputActive(kind);
     const label = kind === 'live' ? (on ? 'เริ่มไลฟ์' : 'จบไลฟ์') : (on ? 'เริ่มอัดวิดีโอ' : 'หยุดอัดวิดีโอ');
-    if (confirm(`${label}?`)) changeOutput(kind, on);
+    if (await ask(`${label}?`)) changeOutput(kind, on);
   });
 
   // ---------- loaders ----------

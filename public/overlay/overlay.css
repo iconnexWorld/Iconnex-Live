@@ -448,3 +448,10 @@ img { display: block; }
 .plate.sm { left: 10px; bottom: 10px; }
 .plate.sm .n { font-size: 18px; padding: 5px 12px 4px; }
 .plate.sm .r { font-size: 13px; padding: 4px 12px 5px; }
+
+/* Venue screen (IX · Booth Screen) */
+.booth-screen { inset: 0; background: #000; }
+.booth-screen video { display: block; width: 100%; height: 100%; object-fit: contain; }
+.booth-screen.idle { display: flex; align-items: center; justify-content: center; gap: 28px; background: var(--blue); }
+.booth-screen.idle img { height: 140px; }
+.booth-screen.idle .word { height: 72px; }

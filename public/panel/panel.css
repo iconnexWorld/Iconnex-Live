@@ -810,3 +810,10 @@ body[data-tool=talk] .pane-talk { display: flex; }
   .dev-body, .devices-card [data-act=loadDevices] { display: none; }
   body[data-ptab=overlay] .tools .pane-talk { display: flex; }
 }
+
+/* In-page confirm dialog (replaces window.confirm) */
+.ask { max-width: min(420px, calc(100% - 32px)); padding: 22px; border: 0; border-radius: 18px; background: var(--card); color: var(--text); box-shadow: 0 20px 60px rgba(0,0,0,.5); }
+.ask::backdrop { background: rgba(0,0,0,.6); }
+.ask p { margin: 0 0 18px; font-size: 16px; line-height: 1.5; }
+.ask-btns { display: flex; justify-content: flex-end; gap: 10px; }
+.ask-btns .btn { min-height: 44px; padding-inline: 18px; }

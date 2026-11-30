@@ -397,6 +397,11 @@
       <div class="wait-status ${IN(320)}"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>กำลังเตรียมถ่ายทอดสด</div>
     </div>`];
 
+  // Venue screen (its own OBS scene, not Program): loops the booth clips, logo when stopped.
+  R.boothScreen = [() => !!(S.live.boothScreen?.on && S.live.boothScreen.clips.length), (playing) => playing
+    ? '<div class="abs booth-screen"><video playsinline></video></div>'
+    : `<div class="abs booth-screen idle"><img src="${MARK_W}" alt=""><img class="word" src="${WORD_W}" alt=""></div>`];
+
   R.waitingVideo = [() => !!S.show.waitingClips?.length, (hasClips) => hasClips ? `
     <div class="abs wait-clip ${IN(340, 'fade')}"><video muted playsinline preload="metadata"></video></div>` : ''];
 
@@ -503,6 +508,7 @@
     ending: ['endingBody', 'endingPartners'],
     waiting: ['startingBg', 'waitingBody', 'waitingVideo', 'waitingDeck'],
     booth: ['boothBrand', 'boothBadge', 'boothCaption'],
+    boothscreen: ['boothScreen'],
     transition: []
   };
 
@@ -638,10 +644,37 @@
   const failedClips = new Set();
   let playlistKey = '';
 
-  function loadClip(video, file) {
+  function loadClip(video, file, play = playingWaiting()) {
     video.dataset.file = file;
     video.src = `/media/waiting/${encodeURIComponent(file)}?k=${encodeURIComponent(KEY)}`;
-    if (playingWaiting()) video.play().catch(() => {});
+    if (play) video.play().catch(() => {});
+  }
+
+  function syncBoothScreen() {
+    const video = stage.querySelector('.booth-screen video');
+    if (!video) return;
+    const clips = S.live.boothScreen.clips;
+    video.muted = !window.obsstudio; // outside OBS autoplay needs muted; in OBS, audio routing decides
+    video.loop = clips.length === 1;
+    if (!clips.includes(video.dataset.file)) loadClip(video, clips[0], false);
+    if (video.paused) playBoothClip(video);
+  }
+  // If the browser refuses to autoplay with sound, keep the picture moving muted.
+  function playBoothClip(video) {
+    video.play().catch(() => { video.muted = true; video.play().catch(() => {}); });
+  }
+  if (SCENE === 'boothscreen') {
+    const next = (event) => {
+      const video = event.target;
+      if (video.tagName !== 'VIDEO') return;
+      const clips = S.live.boothScreen?.clips || [];
+      if (!clips.length) return;
+      // A broken clip is skipped the same way as a finished one.
+      loadClip(video, clips[(clips.indexOf(video.dataset.file) + 1) % clips.length], false);
+      playBoothClip(video);
+    };
+    stage.addEventListener('ended', next, true);
+    stage.addEventListener('error', next, true);
   }
 
   function syncWaitingVideo() {
@@ -693,6 +726,7 @@
     }
     else arm(!previewing);
     if (SCENE === 'waiting') syncWaitingVideo();
+    if (SCENE === 'boothscreen') syncBoothScreen();
     wasOnAir = onAir;
   }
 

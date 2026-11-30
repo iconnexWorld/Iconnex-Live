@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
-import { BOOTH_DECKS, sceneById } from './scenes.js';
+import { BOOTH_DECKS, BOOTH_SCREEN, sceneById } from './scenes.js';
 import { WAITING_DIR } from './store.js';
 import { FILE } from './waiting-clip.js';
 import { isLocalHost } from './net.js';
@@ -180,7 +180,7 @@ export class BoothPlayback {
     this.check(ticket);
     const pa = station.boothMonitor;
     if (pa && this.live.state.audio.some(({ name, monitorType }) => (
-      monitorType && monitorType !== MONITOR_NONE && !BOOTH_DECKS.some(({ input }) => input === name)
+      monitorType && monitorType !== MONITOR_NONE && name !== BOOTH_SCREEN.input && !BOOTH_DECKS.some(({ input }) => input === name)
     ))) throw new Error('ปิด Audio Monitoring ของแชนเนลอื่นก่อนส่งเสียงคลิปเข้าลำโพงบูธ');
     await this.call('SetInputAudioMonitorType', { inputName: deck.input, monitorType: pa ? MONITOR_AND_OUTPUT : MONITOR_NONE });
     await this.call('TriggerMediaInputAction', { inputName: deck.input, mediaAction: 'OBS_WEBSOCKET_MEDIA_INPUT_ACTION_RESTART' });

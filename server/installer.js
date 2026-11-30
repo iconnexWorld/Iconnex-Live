@@ -3,7 +3,7 @@
 // Never touches other scene collections (ADR 0002).
 import fs from 'node:fs';
 import path from 'node:path';
-import { COLLECTION, SCENES, SRC, CANVAS, talkFrames, PRESENTATION, PRES_FULL, PRES_CAM_SCENE, inner, sceneByObsName, BOOTH_DECKS, BOOTH_OVERLAY, MUSIC_SLOTS } from './scenes.js';
+import { COLLECTION, SCENES, SRC, CANVAS, talkFrames, PRESENTATION, PRES_FULL, PRES_CAM_SCENE, inner, sceneByObsName, BOOTH_DECKS, BOOTH_OVERLAY, BOOTH_SCREEN, MUSIC_SLOTS } from './scenes.js';
 import { MANAGED_INPUT } from './devices.js';
 import { DATA_DIR } from './store.js';
 import { circleMaskPng } from './png.js';
@@ -86,6 +86,16 @@ export class Installer {
       await this.place(deck.obs, wipe[deck.obs], { x: 0, y: 0, w: CANVAS.w, h: CANVAS.h });
       await this.toTop(deck.obs, wipe[deck.obs]);
     }
+  }
+
+  async prepareBoothScreen(url) {
+    const [{ scenes }, existing] = await Promise.all([this.obs.call('GetSceneList'), this.inputNames()]);
+    if (!scenes.some((scene) => scene.sceneName === BOOTH_SCREEN.obs)) await this.obs.call('CreateScene', { sceneName: BOOTH_SCREEN.obs });
+    const browser = await this.kind('browser');
+    // Audio routed into OBS so it can go to the booth speakers (monitor only) and never into the stream mix.
+    const ids = await this.ensureInput(BOOTH_SCREEN.input, browser, existing.has(BOOTH_SCREEN.input) ? null : browserSettings(url, true), [BOOTH_SCREEN.obs], existing);
+    await this.refreshBrowserUrl(BOOTH_SCREEN.input, url);
+    await this.place(BOOTH_SCREEN.obs, ids[BOOTH_SCREEN.obs], { x: 0, y: 0, w: CANVAS.w, h: CANVAS.h });
   }
 
   async itemId(sceneName, sourceName) {

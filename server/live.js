@@ -2,7 +2,7 @@
 // requests, and mirrors OBS events back into state for every client.
 import fs from 'node:fs';
 import path from 'node:path';
-import { BOOTH_DECKS, BOOTH_OVERLAY, COLLECTION, PRES_CAM_SCENE, SCENES, SRC, MUSIC_SLOTS, sceneById, sceneByObsName } from './scenes.js';
+import { BOOTH_DECKS, BOOTH_OVERLAY, BOOTH_SCREEN, COLLECTION, PRES_CAM_SCENE, SCENES, SRC, MUSIC_SLOTS, sceneById, sceneByObsName } from './scenes.js';
 import { Installer, FX, COMP_PRESETS } from './installer.js';
 import { DEVICE_KINDS, CAMERA_RES, TALK_MAX, MANAGED_INPUT, newDevice, resolveLayout, speakingNow } from './devices.js';
 import { pngHasPicture } from './png.js';
@@ -66,6 +66,7 @@ export class Live {
       lowerThird: { speakerId: null, until: 0 },
       countdown: { endsAt: null },
       waitingPlayback: null,
+      boothScreen: { on: false }, // venue screen looping clips apart from Program
       down: [], // camera ids with no picture
       speaking: [], // speaker ids whose linked mic is live (devices.js speakingNow)
       install: { running: false, log: [] }
@@ -165,7 +166,9 @@ export class Live {
       const partners = show.partners.map(({ id, name, tier, on, logo, mock }) => ({ id, name, tier, on, logo, ...(mock ? { mock: true } : {}) }));
       const waitingClipAudio = audio.some((channel) => channel.name === WAITING_AUDIO && !channel.muted);
       const waitingClips = show.waitingClips?.filter((clip) => clip.waiting !== false);
-      return { show: { ...show, waitingClips, partners }, live: { program, preview, studio, lowerThird, countdown, waitingClipAudio, waitingPlayback, down: this.state.down, speaking: this.state.speaking, layout: this.layout(), manualScenes: station.manualScenes || [], booth: this.booth?.onAir() ?? null } };
+      const library = new Set(show.waitingClips?.map((clip) => clip.file));
+      const boothScreen = { on: !!this.state.boothScreen?.on, clips: (show.booth?.loop || []).filter((file) => library.has(file)) };
+      return { show: { ...show, waitingClips, partners }, live: { program, preview, studio, lowerThird, countdown, waitingClipAudio, waitingPlayback, down: this.state.down, speaking: this.state.speaking, layout: this.layout(), manualScenes: station.manualScenes || [], booth: this.booth?.onAir() ?? null, boothScreen } };
     }
     const mixer = new Map(station.mixerChannels.map((channel) => [channel.input, channel]));
     const audio = this.state.audio.map((channel) => {
@@ -506,6 +509,14 @@ export class Live {
   }
 
   /** Play the Logo Wipe; with `cover` resolve once it fully covers the picture. */
+  // Booth screen sound plays on the booth speakers only (audio monitoring), never in the stream mix.
+  async boothScreenAudio() {
+    if (!(await this.installer.inputNames()).has(BOOTH_SCREEN.input)) return;
+    const on = !!this.store.station.boothMonitor;
+    await this.obs.call('SetInputAudioMonitorType', { inputName: BOOTH_SCREEN.input, monitorType: on ? 'OBS_MONITORING_TYPE_MONITOR_ONLY' : 'OBS_MONITORING_TYPE_NONE' });
+    await this.obs.call('SetInputMute', { inputName: BOOTH_SCREEN.input, inputMuted: !on });
+  }
+
   async startWipe(cover = true) {
     const at = Date.now();
     this.wipeUntil = at + WIPE_DURATION_MS + WIPE_RENDER_MARGIN_MS;
@@ -901,6 +912,7 @@ export class Live {
         this.store.station.boothMonitor = a.on;
         try { this.store.saveStation(); }
         catch (error) { this.store.station.boothMonitor = previous; throw error; }
+        await this.boothScreenAudio().catch(() => {});
         this.hub.changed();
         return;
       }
@@ -925,6 +937,19 @@ export class Live {
         if (!monitors.some((monitor) => monitor.monitorIndex === a.monitorIndex)) throw new Error('ไม่พบจอที่เลือกใน OBS');
         return this.obs.call('OpenVideoMixProjector', { videoMixType: 'OBS_WEBSOCKET_VIDEO_MIX_TYPE_PROGRAM', monitorIndex: a.monitorIndex });
       }
+      case 'boothScreenOpen': {
+        if (!Number.isInteger(a.monitorIndex) || a.monitorIndex < 0) throw new Error('เลือกจอใหญ่ที่จะใช้');
+        if (!this.state.installed) throw new Error('ติดตั้งฉากใน OBS ก่อน');
+        const { monitors } = await this.obs.call('GetMonitorList');
+        if (!monitors.some((monitor) => monitor.monitorIndex === a.monitorIndex)) throw new Error('ไม่พบจอที่เลือกใน OBS');
+        await this.installer.prepareBoothScreen(this.urls.overlay('boothscreen'));
+        await this.boothScreenAudio();
+        await this.obs.call('OpenSourceProjector', { sourceName: BOOTH_SCREEN.obs, monitorIndex: a.monitorIndex });
+        return this.set({ boothScreen: { on: true } });
+      }
+      case 'boothScreenPlay':
+        if (typeof a.on !== 'boolean') throw new Error('เลือกเล่นหรือหยุด');
+        return this.set({ boothScreen: { on: a.on } });
       case 'manualScene': {
         const scene = sceneById(a.id);
         if (!scene || typeof a.on !== 'boolean') throw new Error('เลือกฉากสำเร็จรูปที่จะจัดเอง');

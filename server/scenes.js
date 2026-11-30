@@ -21,6 +21,8 @@ export const BOOTH_DECKS = ['A', 'B'].map((deck) => ({
 }));
 // One Browser Source shared by both deck scenes, so its graphics stay put across a deck switch.
 export const BOOTH_OVERLAY = 'IX Overlay · Booth';
+// Venue screen: its own scene, never put on Program, shown on a monitor through an OBS projector.
+export const BOOTH_SCREEN = { obs: 'IX · Booth Screen', input: 'IX Booth Screen' };
 
 export const SRC = {
   music: 'IX Music',
