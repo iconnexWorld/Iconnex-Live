@@ -728,8 +728,10 @@
     if (!bs.on && !ui.boothScreenOwn) return '';
     const n = (S.show.booth?.loop || []).length;
     const status = bs.on ? (n ? `กำลังวน ${n} คลิป` : 'ยังไม่มีคลิปวน · เลือก "วน" ในตั้งค่าบูธ') : 'หยุดอยู่ · ขึ้นโลโก้';
-    return `<div class="cam-row booth-screen-row"><div class="t"><b>จอบูธ · ไม่ขึ้นไลฟ์</b><span>${status}${ui.boothScreenOwn ? ` · ${esc(ui.boothScreenOwn)}` : ''}</span></div>
-      <button class="btn ${bs.on ? 'ghost' : ''}" data-act="boothScreenPlay" data-on="${bs.on ? 0 : 1}" ${connected() ? '' : 'disabled'}>${bs.on ? 'หยุดวน' : 'เล่นคลิปวน'}</button></div>`;
+    const sound = !S.station.boothMonitor ? 'เสียงปิด · เปิดได้ในตั้งค่าบูธ' : bs.muted ? 'ปิดเสียงอยู่' : 'เสียงออกลำโพงบูธ';
+    return `<div class="cam-row booth-screen-row"><div class="t"><b>จอบูธ · ไม่ขึ้นไลฟ์</b><span>${status} · ${sound}${ui.boothScreenOwn ? ` · ${esc(ui.boothScreenOwn)}` : ''}</span></div>
+      <div class="cam-btns">${S.station.boothMonitor ? `<button class="btn ghost" data-act="boothScreenMute" data-on="${bs.muted ? 0 : 1}" aria-pressed="${!!bs.muted}" ${connected() ? '' : 'disabled'}>${bs.muted ? 'เปิดเสียง' : 'ปิดเสียง'}</button>` : ''}
+      <button class="btn ${bs.on ? 'ghost' : ''}" data-act="boothScreenPlay" data-on="${bs.on ? 0 : 1}" ${connected() ? '' : 'disabled'}>${bs.on ? 'หยุดวน' : 'เล่นคลิปวน'}</button></div></div>`;
   }
 
   function boothSetup(disabled) {
@@ -1646,7 +1648,8 @@
         }
         break;
       case 'boothScreenPlay':
-        act('boothScreenPlay', { on: b.dataset.on === '1' });
+      case 'boothScreenMute':
+        act(b.dataset.act, { on: b.dataset.on === '1' });
         break;
       case 'boothLoop':
       case 'boothTalk':

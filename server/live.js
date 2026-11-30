@@ -66,7 +66,7 @@ export class Live {
       lowerThird: { speakerId: null, until: 0 },
       countdown: { endsAt: null },
       waitingPlayback: null,
-      boothScreen: { on: false }, // venue screen looping clips apart from Program
+      boothScreen: { on: false, muted: false }, // venue screen looping clips apart from Program
       down: [], // camera ids with no picture
       speaking: [], // speaker ids whose linked mic is live (devices.js speakingNow)
       install: { running: false, log: [] }
@@ -512,7 +512,9 @@ export class Live {
   // Booth screen sound plays on the booth speakers only (audio monitoring), never in the stream mix.
   async boothScreenAudio() {
     if (!(await this.installer.inputNames()).has(BOOTH_SCREEN.input)) return;
-    const on = !!this.store.station.boothMonitor;
+    // No mixer track at all: even if OBS reports "Monitor and Output", nothing reaches stream or recording.
+    await this.obs.call('SetInputAudioTracks', { inputName: BOOTH_SCREEN.input, inputAudioTracks: { 1: false, 2: false, 3: false, 4: false, 5: false, 6: false } });
+    const on = !!this.store.station.boothMonitor && !this.state.boothScreen.muted;
     await this.obs.call('SetInputAudioMonitorType', { inputName: BOOTH_SCREEN.input, monitorType: on ? 'OBS_MONITORING_TYPE_MONITOR_ONLY' : 'OBS_MONITORING_TYPE_NONE' });
     await this.obs.call('SetInputMute', { inputName: BOOTH_SCREEN.input, inputMuted: !on });
   }
@@ -945,11 +947,15 @@ export class Live {
         await this.installer.prepareBoothScreen(this.urls.overlay('boothscreen'));
         await this.boothScreenAudio();
         await this.obs.call('OpenSourceProjector', { sourceName: BOOTH_SCREEN.obs, monitorIndex: a.monitorIndex });
-        return this.set({ boothScreen: { on: true } });
+        return this.set({ boothScreen: { ...this.state.boothScreen, on: true } });
       }
       case 'boothScreenPlay':
         if (typeof a.on !== 'boolean') throw new Error('เลือกเล่นหรือหยุด');
-        return this.set({ boothScreen: { on: a.on } });
+        return this.set({ boothScreen: { ...this.state.boothScreen, on: a.on } });
+      case 'boothScreenMute':
+        if (typeof a.on !== 'boolean') throw new Error('เลือกปิดหรือเปิดเสียงจอบูธ');
+        this.set({ boothScreen: { ...this.state.boothScreen, muted: a.on } });
+        return this.boothScreenAudio();
       case 'manualScene': {
         const scene = sceneById(a.id);
         if (!scene || typeof a.on !== 'boolean') throw new Error('เลือกฉากสำเร็จรูปที่จะจัดเอง');
