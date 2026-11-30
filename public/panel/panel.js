@@ -29,8 +29,9 @@
   const gainText = (db) => db == null ? '−∞ dB' : `${db > 0 ? '+' : ''}${db.toFixed(1)} dB`;
   const startView = location.hash.slice(1);
   const startTab = ['info', 'partner', 'settings', 'rundown'].includes(startView) ? startView : 'live';
-  const panelTabs = [['live', 'ควบคุมสด'], ['rundown', 'ลำดับรายการ'], ['mixer', 'Mixer'],
-    ['info', 'ข้อมูลไลฟ์'], ['partner', 'Partner'], ['settings', 'ตั้งค่า']];
+  // [id, label, short label for the one-row phone nav]
+  const panelTabs = [['live', 'ควบคุมสด', 'สด'], ['rundown', 'ลำดับรายการ', 'ลำดับ'], ['mixer', 'Mixer', 'เสียง'],
+    ['info', 'ข้อมูลไลฟ์', 'ข้อมูล'], ['partner', 'Partner', 'Partner'], ['settings', 'ตั้งค่า', 'ตั้งค่า']];
   const rehearsalSteps = [
     ['หน้ารอ', 'เลือกฉากรอเริ่มรายการ แล้วลองนับถอยหลัง'],
     ['เช็กไมค์', 'พูดใส่ไมค์ ดูมิเตอร์ใน Mixer แล้วลองปิดและเปิดไมค์'],
@@ -225,10 +226,10 @@
     const L = S.live;
 
     const activeView = ui.tab === 'live' && ui.ptab === 'audio' ? 'mixer' : ui.tab;
-    const menu = panelTabs.map(([id, t]) =>
-      `<button class="${activeView === id ? 'on' : ''}" data-act="tab" data-v="${id}" ${activeView === id ? 'aria-current="page"' : ''}>${t}</button>`).join('');
-    paint('nav', menu);
-    paint('phoneNav', menu);
+    const menu = (short) => panelTabs.map(([id, t, s]) =>
+      `<button class="${activeView === id ? 'on' : ''}" data-act="tab" data-v="${id}" ${activeView === id ? 'aria-current="page"' : ''}${short ? ` aria-label="${t}"` : ''}>${short ? s : t}</button>`).join('');
+    paint('nav', menu(false));
+    paint('phoneNav', menu(true));
     paint('phoneModes', [['scene', 'ฉาก'], ['setup', 'ตั้งค่ารายการ'], ['overlay', 'Overlay']].map(([id, t]) =>
       `<button class="${ui.ptab === id ? 'on' : ''}" data-act="ptab" data-v="${id}" aria-pressed="${ui.ptab === id}">${t}</button>`).join(''));
 
