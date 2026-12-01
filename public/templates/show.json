@@ -2,106 +2,45 @@
   "brand": {
     "name": "Iconnex World",
     "blue": "#0047AF",
-    "tagline": "จากตลาดไทยสู่ตลาดโลก · เจาะแผนส่งออกสำหรับ SME",
+    "tagline": "ถ่ายทอดสดงานเปิดตัว FD Expo 2026",
     "socials": {
-      "facebook": "Iconnex World Demo",
-      "line": "@iconnex-demo",
-      "website": "https://example.com/"
+      "facebook": "Iconnex World",
+      "line": "",
+      "website": ""
     }
   },
   "info": {
-    "topic": "[ตัวอย่าง] เปิดตลาดต่างประเทศ 2027 สำหรับ SME ไทย",
-    "subtopic": "บทที่ 1 · เลือกตลาดเป้าหมายจากข้อมูลลูกค้า ต้นทุนส่งออก และช่องทางขาย",
-    "brbMessage": "พัก 5 นาที · กลับมาคุยเรื่องขนส่งและการรับเงินต่างประเทศ จากนั้นตอบคำถามจากแชต",
-    "ticker": "19:00 เปิดรายการและแนะนำผู้ร่วมเสวนา | 19:15 เลือกตลาดแรกสำหรับ SME | 19:40 ขนส่ง ภาษี และการรับเงิน | 20:05 ถาม–ตอบจากแชต | 20:25 สรุปแผนเริ่มส่งออกใน 90 วัน",
-    "promoUrl": "https://example.com/?utm_source=iconnex-demo",
-    "promoCaption": "สแกนเพื่อเปิดลิงก์ตัวอย่าง · เปลี่ยนเป็นลิงก์เอกสารของงานจริง",
-    "guestUrls": [
-      "",
-      ""
-    ]
+    "topic": "เปิดตัวชุมชนอารยสถาปัตย์และการท่องเที่ยวเพื่อคนทั้งมวล",
+    "subtopic": "Friendly Design & Tourism for All Community · ฉลองครบรอบ 1 ทศวรรษ FD Expo",
+    "brbMessage": "พักสักครู่ แล้วกลับมาต่อกับการเปิดตัวชุมชนอารยสถาปัตย์และการท่องเที่ยวเพื่อคนทั้งมวล · ส่งคำถามไว้ในคอมเมนต์ได้เลย",
+    "ticker": "FD Expo 2026 · 3–6 ธันวาคม 2569 · 10.00–19.00 น. | ฮอลล์ 100 ศูนย์นิทรรศการและการประชุมไบเทค บางนา | Friendly Longevity for All: ชีวิตยืนยาวอย่างมีคุณภาพและมีความสุข สำหรับทุกวัยและทุกสภาพร่างกาย | ส่งคำถามในคอมเมนต์ ทีมงานจะคัดขึ้นจอช่วงถาม–ตอบ",
+    "waitingSlides": "ด้านสังคมและความเท่าเทียม | ผู้สูงอายุ ผู้พักฟื้นสุขภาพ มนุษย์ล้อ และผู้พิการ เข้าถึงพื้นที่สาธารณะและแหล่งท่องเที่ยวได้อย่างเท่าเทียม\nด้านเศรษฐกิจและการท่องเที่ยว | เปิดตลาด Silver & Accessible Tourism และสร้างรายได้กระจายสู่ชุมชน\nด้านคุณภาพชีวิตและความปลอดภัย | ออกแบบเพื่อคนทั้งมวล ลดอุบัติเหตุในชีวิตประจำวัน และเตรียมพร้อมรับสังคมผู้สูงอายุ\nด้านนโยบายและการพัฒนาเมือง | ผลักดันแผนพัฒนาเมืองของท้องถิ่น และยกระดับภาพลักษณ์ประเทศไทยในระดับสากล\nพบกันที่ FD Expo 2026 | 3–6 ธันวาคม 2569 · 10.00–19.00 น. · ฮอลล์ 100 ไบเทค บางนา",
+    "promoUrl": "https://www.facebook.com/share/p/1AJ9ncV9Zh/?mibextid=wwXIfr",
+    "promoCaption": "สแกนดูรายละเอียดงาน FD Expo 2026"
+  },
+  "event": {
+    "name": "FD Expo 2026",
+    "place": "ฮอลล์ 100 ไบเทค บางนา",
+    "logo": ""
   },
   "speakers": [
     {
-      "id": "demo-host",
-      "name": "ณิชา วัฒนกิจ",
-      "role": "พิธีกร · Iconnex World"
+      "id": "fd-host",
+      "name": "พิธีกร",
+      "role": "ดำเนินรายการ · FD Expo 2026"
     },
     {
-      "id": "demo-market",
-      "name": "กิตติ ธนากุล",
-      "role": "ที่ปรึกษากลยุทธ์ตลาดต่างประเทศ"
+      "id": "fd-organizer",
+      "name": "ผู้แทนผู้จัดงาน",
+      "role": "FD Expo 2026 · ครบรอบ 1 ทศวรรษ"
     },
     {
-      "id": "demo-logistics",
-      "name": "พิมพ์ชนก ศรีวาณิช",
-      "role": "ผู้เชี่ยวชาญขนส่งและพิธีการศุลกากร"
-    },
-    {
-      "id": "demo-payments",
-      "name": "อธิป วรเมธา",
-      "role": "ผู้เชี่ยวชาญการรับชำระเงินข้ามประเทศ"
-    },
-    {
-      "id": "demo-qa",
-      "name": "ศศิ คงไพศาล",
-      "role": "ผู้ดำเนินช่วงถาม–ตอบและสรุปประเด็น"
+      "id": "fd-community",
+      "name": "ผู้แทนชุมชน",
+      "role": "ชุมชนอารยสถาปัตย์และการท่องเที่ยวเพื่อคนทั้งมวล"
     }
   ],
-  "partners": [
-    {
-      "id": "demo-siam",
-      "name": "Siam Trade",
-      "tier": "main",
-      "on": true,
-      "logo": "demo-siam-trade.svg",
-      "company": {
-        "industry": "การค้าระหว่างประเทศ",
-        "description": "บริษัทตัวอย่างด้านวางแผนส่งออกสินค้าไทย ช่วยสำรวจความต้องการในตลาดเป้าหมาย ประเมินต้นทุน และเตรียมข้อมูลสำหรับคุยกับตัวแทนจำหน่ายต่างประเทศ",
-        "website": "https://siam-trade.example/",
-        "email": "hello@siam-trade.example"
-      }
-    },
-    {
-      "id": "demo-hub",
-      "name": "Thai Export Hub",
-      "tier": "partner",
-      "on": true,
-      "logo": "demo-thai-export-hub.svg",
-      "company": {
-        "industry": "เครือข่ายผู้ส่งออก SME",
-        "description": "ศูนย์เครือข่ายตัวอย่างที่จัดเวิร์กช็อปเรื่องเอกสารส่งออก การเตรียมสินค้า และการจับคู่ระหว่างผู้ประกอบการไทยกับคู่ค้าในต่างประเทศ",
-        "website": "https://thai-export-hub.example/",
-        "email": "hello@thai-export-hub.example"
-      }
-    },
-    {
-      "id": "demo-logistics",
-      "name": "Bangkok Logistics",
-      "tier": "partner",
-      "on": true,
-      "logo": "demo-bangkok-logistics.svg",
-      "company": {
-        "industry": "ขนส่งและโลจิสติกส์",
-        "description": "ผู้ให้บริการตัวอย่างด้านขนส่งทางเรือและอากาศ รวมเที่ยวสินค้า ประสานพิธีการศุลกากร และช่วยวางแผนระยะเวลาจัดส่ง",
-        "website": "https://bangkok-logistics.example/",
-        "email": "hello@bangkok-logistics.example"
-      }
-    },
-    {
-      "id": "demo-pay",
-      "name": "Global Pay Asia",
-      "tier": "partner",
-      "on": true,
-      "logo": "demo-global-pay-asia.svg",
-      "company": {
-        "industry": "การชำระเงินข้ามประเทศ",
-        "description": "ผู้ให้บริการตัวอย่างสำหรับธุรกิจที่ขายสินค้าไปต่างประเทศ ครอบคลุมตัวอย่างการรับชำระหลายสกุลเงิน การติดตามยอด และการกระทบยอดรายการขาย",
-        "website": "https://global-pay-asia.example/",
-        "email": "hello@global-pay-asia.example"
-      }
-    }
-  ],
+  "partners": [],
   "partnerMode": "bar",
   "partnerSpeed": 30,
   "lowerThirdSeconds": 8,
@@ -110,9 +49,10 @@
     "badge": true,
     "partner": true,
     "ticker": true,
-    "qr": true
+    "qr": true,
+    "client": true,
+    "autoName": true
   },
-  "talkSlots": 3,
   "transition": "wipe",
   "countdownMinutes": 5
 }
