@@ -67,7 +67,7 @@
   const pairedLogo = (p) => p ? `<span class="booth-sponsor"><img src="/media/partners/${esc(p.logo)}" alt="${esc(p.name)}"></span>` : '';
   // The event's logo sits beside ours (× between) wherever our logo shows.
   const eventLogo = () => S.show.event?.logo || '';
-  const coLogo = (cls = '') => eventLogo() ? `<span class="co-logo ${cls}"><i>×</i><img src="/media/partners/${esc(eventLogo())}" alt="${esc(S.show.event?.name || '')}"></span>` : '';
+  const coLogo = (cls = '') => eventLogo() ? `<span class="co-logo ${cls}"><i aria-hidden="true"></i><img src="/media/partners/${esc(eventLogo())}" alt="${esc(S.show.event?.name || '')}"></span>` : '';
   // Talk boxes and the active camera, resolved by the server (server/devices.js).
   const talkBoxes = () => S.live.layout?.talk || [];
   const manualLayout = () => S.live.manualScenes?.includes(SCENE);

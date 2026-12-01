@@ -78,28 +78,32 @@ img { display: block; }
 .logo-pill .booth-sponsor { margin-left: 6px; }
 .booth-sponsor img { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
 /* Event co-brand: our logo × theirs. The round badge is bigger than the pill so it reads first-glance. */
-.co-logo { display: flex; align-items: center; gap: 14px; flex: none; margin-left: 6px; }
-.co-logo i { font-style: normal; font-size: 22px; font-weight: 300; line-height: 1; color: #fff; opacity: .7; }
+/* Co-brand: ours × theirs. The × is two drawn strokes so it sits on the exact centre line,
+   with the same space on both sides (the row's gap on the left, the co-logo gap on the right). */
+.co-logo { display: flex; align-items: center; gap: var(--co-gap, 14px); flex: none; }
+.co-logo i { position: relative; flex: none; width: var(--co-x, 14px); height: var(--co-x, 14px); color: #fff; opacity: .75; }
+.co-logo i::before, .co-logo i::after { content: ''; position: absolute; left: 50%; top: 50%; width: 141%; height: var(--co-stroke, 2px); border-radius: 2px; background: currentColor; }
+.co-logo i::before { transform: translate(-50%, -50%) rotate(45deg); }
+.co-logo i::after { transform: translate(-50%, -50%) rotate(-45deg); }
 .co-logo img { display: block; width: 60px; height: 60px; object-fit: contain; filter: drop-shadow(0 2px 6px rgba(0,0,0,.22)); }
 /* Event badge ~1.1x our mark everywhere, so the two logos weigh the same. */
-/* Main pill: mark 52, badge 60; centre level with the LIVE badge (78px). */
-.logo-pill:has(.co-logo) { height: 80px; top: 38px; padding: 0 12px 0 14px; border-radius: 14px; }
+/* Main pill: mark 52, badge 60; centre level with the LIVE badge (78px). Pill gap 14 = co gap 14. */
+.logo-pill:has(.co-logo) { height: 80px; top: 38px; padding: 0 10px 0 14px; border-radius: 14px; }
 .logo-pill:has(.co-logo) .mark { width: 52px; height: 52px; }
 /* Talk header: mark 42, badge 48. */
-.header .co-logo { gap: 12px; margin-left: 2px; }
+.header .co-logo { --co-x: 12px; }
 .header .co-logo img { width: 48px; height: 48px; }
-.header .logo-pill:has(.co-logo) { padding-right: 10px; }
+.header .logo-pill:has(.co-logo) { padding-right: 8px; }
+.co-logo.sm { --co-x: 12px; }
 .co-logo.sm img { width: 46px; height: 46px; }
 .pres-side .logo-pill:has(.co-logo) { padding-right: 8px; }
-/* Starting / Waiting: mark 76, badge 84. BRB: mark 64, badge 72. */
-.co-logo.lg { margin-left: 22px; gap: 20px; }
-.co-logo.lg i { font-size: 30px; }
+/* Starting / Waiting / BRB rows (row gap 20): 8 + 20 on the left = 28 on the right. */
+.co-logo.lg { --co-gap: 28px; --co-x: 20px; --co-stroke: 2.5px; margin-left: 8px; }
 .co-logo.lg img { width: 84px; height: 84px; }
-.co-logo.on-light i { color: var(--ink); opacity: .45; }
+.co-logo.on-light i { color: var(--ink); opacity: .4; }
 .co-logo.on-light img { width: 72px; height: 72px; filter: drop-shadow(0 3px 10px rgba(10,31,68,.16)); }
-/* Ending: mark 120, badge 132. */
-.co-logo.xl { margin-left: 26px; gap: 26px; }
-.co-logo.xl i { font-size: 38px; }
+/* Ending: mark 120, badge 132, 32 each side. */
+.co-logo.xl { --co-gap: 32px; --co-x: 26px; --co-stroke: 3px; margin-left: 32px; }
 .co-logo.xl img { width: 132px; height: 132px; }
 .end-marks { display: flex; align-items: center; margin-bottom: 14px; }
 
