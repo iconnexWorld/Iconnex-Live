@@ -3,14 +3,15 @@
 
 export const COLLECTION = 'Iconnex Live';
 
+// In show order: the panel grid, its 1–7 shortcuts and new OBS installs follow this list.
 export const SCENES = [
+  { id: 'waiting', obs: 'IX · Waiting', th: 'รอเริ่มรายการ', en: 'Waiting' },
   { id: 'starting', obs: 'IX · Starting Soon', th: 'เริ่มเร็วๆ นี้', en: 'Starting Soon' },
   { id: 'main', obs: 'IX · Main', th: 'หลัก', en: 'Main' },
   { id: 'talk', obs: 'IX · Talk', th: 'สนทนา', en: 'Talk' },
   { id: 'presentation', obs: 'IX · Presentation', th: 'นำเสนอ', en: 'Presentation' },
   { id: 'brb', obs: 'IX · BRB', th: 'พักสักครู่', en: 'BRB' },
-  { id: 'ending', obs: 'IX · Ending', th: 'จบไลฟ์', en: 'Ending' },
-  { id: 'waiting', obs: 'IX · Waiting', th: 'รอเริ่มรายการ', en: 'Waiting' }
+  { id: 'ending', obs: 'IX · Ending', th: 'จบไลฟ์', en: 'Ending' }
 ];
 
 export const sceneById = (id) => SCENES.find((s) => s.id === id);

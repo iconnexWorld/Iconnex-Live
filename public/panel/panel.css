@@ -474,7 +474,7 @@ body.mon-big .mon-scenes { display: flex; flex-wrap: wrap; justify-content: cent
 .tools .seg.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .tools .seg button { height: 40px; padding: 0; border-radius: 18px; font-size: 14px; }
 .pane { display: none; flex-direction: column; gap: 10px; }
-body[data-tool=lt] .pane-lt, body[data-tool=ov] .pane-ov, body[data-tool=text] .pane-text { display: flex; }
+body[data-tool=lt] .pane-lt, body[data-tool=cmt] .pane-cmt, body[data-tool=ov] .pane-ov, body[data-tool=text] .pane-text { display: flex; }
 .speaker { min-height: 60px; border-radius: 16px; background: var(--raise); color: #fff; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 16px; text-align: left; width: 100%; }
 .speaker .who { display: flex; flex-direction: column; min-width: 0; }
 .speaker .who b { font-size: 15px; font-weight: 500; }
@@ -653,7 +653,7 @@ body.setup-open .setup-head .chev { transform: rotate(180deg); }
   body[data-ptab=scene] .sec-scenes { display: flex; }
   body[data-ptab=scene] .tools { display: flex; }
   body[data-ptab=scene] .tools .pane { display: none; }
-  body[data-ptab=scene] .tools .pane-lt { display: flex; }
+  body[data-ptab=scene] .tools .pane-lt, body[data-ptab=scene] .tools .pane-cmt { display: flex; }
   body[data-ptab=audio] .sec-audio { display: flex; }
   body[data-ptab=overlay] .tools { display: flex; }
   body[data-ptab=overlay] .tools .pane { display: none; }
@@ -829,3 +829,11 @@ body[data-tool=talk] .pane-talk { display: flex; }
 .ask p { margin: 0 0 18px; font-size: 16px; line-height: 1.5; }
 .ask-btns { display: flex; justify-content: flex-end; gap: 10px; }
 .ask-btns .btn { min-height: 44px; padding-inline: 18px; }
+
+/* Viewer comment on screen */
+.comment-form { display: flex; flex-direction: column; gap: 10px; }
+.comment-form textarea { resize: vertical; min-height: 84px; }
+.comment-live { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 12px; background: var(--raise); border-left: 4px solid var(--on); }
+.comment-live .small { color: var(--on); font-weight: 600; }
+.comment-live p { margin: 0; line-height: 1.45; overflow-wrap: anywhere; }
+.comment-live .btn { align-self: flex-start; }

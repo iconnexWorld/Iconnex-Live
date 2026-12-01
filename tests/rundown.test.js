@@ -117,6 +117,27 @@ test('offline rundown pauses timers and clip playback, follows the plan and hold
   assert.equal(live.state.programName, sceneById('ending').obs);
 });
 
+test('a rundown that ends on a clip returns from it and gives the mics back', async () => {
+  for (const finish of ['ended', 'skip']) {
+    const { run, live, operations } = fixture();
+    live.store.show.rundown.steps = [clip('a')];
+    live.booth.returnFrom = async (active) => {
+      assert.equal(active, live.booth.current);
+      live.booth.current = null;
+      operations.push('return');
+    };
+    await run.start('rehearsal');
+    await settle();
+    if (finish === 'skip') await run.control('skip');
+    else {
+      live.booth.media = { mediaState: 'OBS_MEDIA_STATE_ENDED', mediaCursor: 9900, mediaDuration: 10000 };
+      await run.tick();
+    }
+    assert.equal(run.snapshot().status, 'complete');
+    assert.deepEqual(operations, ['a', 'return'], finish);
+  }
+});
+
 test('failed clips wait for a retry or skip and stopping keeps the current scene', async () => {
   const { run, live, operations } = fixture();
   live.store.show.rundown.steps = [clip('a'), clip('b'), scene('ending', 0)];

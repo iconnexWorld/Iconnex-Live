@@ -57,7 +57,7 @@
     customSceneOpen: false, customSceneName: '', customSceneId: '', customSceneSource: '', customSceneSaving: false,
     booth: localStorage.getItem('ix-booth') === '1', boothScreenMode: localStorage.getItem('ix-booth-screen') || 'same', boothScreenOwn: '', clipUploadUse: 'waiting', boothDisplays: null,
     rehearsalSession: null, rehearsalStep: 0, rehearsalBusy: false, rundownDraft: null, rundownBusy: false,
-    musicBusy: null, musicPreviewSlot: null
+    musicBusy: null, musicPreviewSlot: null, commentDraft: { name: '', text: '' }
   };
 
   // ---------- api ----------
@@ -1091,8 +1091,9 @@
         <select data-talk-sp="${i}" aria-label="ป้ายชื่อกรอบ ${i + 1}" ${lay.names ? '' : 'disabled'}><option value="">ไม่มีป้ายชื่อ</option>${sh.speakers.map((sp) => `<option value="${esc(sp.id)}" ${sp.id === b.speakerId ? 'selected' : ''}>${esc(sp.name)}</option>`).join('')}</select></div>`;
     }).join('');
     paint('secTools', `
-      <div class="seg">${[['lt', 'ป้ายชื่อ'], ['talk', 'จัดจอ'], ['ov', 'Overlay'], ['text', 'ข้อความ']].map(([id, t]) => `<button class="${ui.tool === id ? 'on' : ''}" data-act="tool" data-v="${id}">${t}</button>`).join('')}</div>
+      <div class="seg">${[['lt', 'ป้ายชื่อ'], ['cmt', 'คอมเมนต์'], ['talk', 'จัดจอ'], ['ov', 'Overlay'], ['text', 'ข้อความ']].map(([id, t]) => `<button class="${ui.tool === id ? 'on' : ''}" data-act="tool" data-v="${id}">${t}</button>`).join('')}</div>
       <div class="pane pane-lt"><span class="small muted">แตะชื่อเพื่อขึ้นป้าย · ซ่อนเองใน ${sh.lowerThirdSeconds} วินาที</span>${speakers}</div>
+      ${commentPane()}
       <div class="pane pane-ov">
         <div>${ovRow('logo', 'โลโก้ช่อง')}${ovRow('badge', 'ป้าย LIVE + นาฬิกา')}${ovRow('partner', 'Partner', partnerSub)}${ovRow('ticker', 'Ticker', tickerSub)}${ovRow('qr', 'Promo QR', qrSub)}</div>
       </div>
@@ -1111,6 +1112,23 @@
         <label class="field"><span>หัวข้อย่อย (Presentation)</span><input type="text" data-info="subtopic" value="${esc(sh.info.subtopic)}" placeholder="ชื่อสไลด์หรือหัวข้อที่กำลังพูด"></label>
         <label class="field"><span>ข้อความ Ticker · คั่นหลายข้อความด้วย |</span><input type="text" data-info="ticker" value="${esc(sh.info.ticker)}" placeholder="เช่น ลงทะเบียนสัมมนาฟรีได้ที่ LINE OA"></label>
       </div>`);
+  }
+
+  // Viewer comments: copy one from the live chat, put it on screen, hide it when done.
+  function commentPane() {
+    const on = S.live.comment;
+    const recent = (S.live.recentComments || []).filter((c) => !on || c.text !== on.text || c.name !== on.name);
+    const d = ui.commentDraft;
+    return `<div class="pane pane-cmt">
+      ${on ? `<div class="comment-live"><span class="small">บนจอตอนนี้</span><p>${on.name ? `<b>${esc(on.name)}</b> ` : ''}${esc(on.text)}</p>
+        <button class="btn sm danger" data-act="commentHide">ซ่อนคอมเมนต์</button></div>` : ''}
+      <form class="comment-form" data-comment-form>
+        <label class="field"><span>ชื่อคนคอมเมนต์ (ไม่ใส่ก็ได้)</span><input type="text" name="name" data-comment-field="name" value="${esc(d.name)}" maxlength="60" autocomplete="off"></label>
+        <label class="field"><span>ข้อความ · วางจากแชตไลฟ์ได้เลย</span><textarea name="text" data-comment-field="text" rows="3" maxlength="280" placeholder="เช่น ส่งออกไปญี่ปุ่นต้องเริ่มจากอะไรครับ">${esc(d.text)}</textarea></label>
+        <button class="btn primary" type="submit" ${ready() ? '' : 'disabled'}>ขึ้นจอ</button>
+      </form>
+      ${recent.length ? `<span class="small muted">ขึ้นจออีกครั้ง</span>${recent.map((c, i) => `<button class="speaker" data-act="commentAgain" data-v="${i}"><span class="who"><b>${esc(c.name || 'ไม่ระบุชื่อ')}</b><span>${esc(c.text)}</span></span><span class="st">ขึ้นจอ</span></button>`).join('')}` : ''}
+    </div>`;
   }
 
   function renderInfo() {
@@ -1473,6 +1491,15 @@
     if (!b || b.disabled) return;
     const v = b.dataset.v;
     switch (b.dataset.act) {
+      case 'commentHide':
+        act('comment', { text: '' });
+        break;
+      case 'commentAgain': {
+        const on = S.live.comment;
+        const c = (S.live.recentComments || []).filter((x) => !on || x.text !== on.text || x.name !== on.name)[Number(v)];
+        if (c) act('comment', c);
+        break;
+      }
       case 'brandLogoReset':
         act('brand', { patch: { resetLogo: v } }).then((ok) => ok && toast('กลับไปใช้โลโก้เดิมแล้ว'));
         break;
@@ -1862,6 +1889,10 @@
   }
   document.addEventListener('input', (e) => {
     const el = e.target;
+    if (el.dataset.commentField) {
+      ui.commentDraft[el.dataset.commentField] = el.value;
+      return;
+    }
     if (el.form?.dataset.sceneEdit === 'createCustomScene') {
       ui.customSceneName = el.value;
       return;
@@ -1885,6 +1916,18 @@
   });
   document.addEventListener('submit', async (e) => {
     const form = e.target;
+    if (form.hasAttribute('data-comment-form')) {
+      e.preventDefault();
+      const name = form.elements.name.value;
+      const text = form.elements.text.value;
+      if (!text.trim()) return toast('ใส่ข้อความคอมเมนต์ก่อน', true);
+      if (await act('comment', { name, text })) {
+        ui.commentDraft = { name: '', text: '' };
+        document.activeElement?.blur();
+        render();
+      }
+      return;
+    }
     const sceneEdit = form.dataset.sceneEdit;
     if (sceneEdit) {
       e.preventDefault();

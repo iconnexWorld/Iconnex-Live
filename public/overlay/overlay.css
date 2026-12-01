@@ -152,6 +152,14 @@ img { display: block; }
 .leaving > .lt .lt-clip { animation: lt-close .4s var(--ease-in) both; }
 .leaving > .lt::before { animation: ix-out .12s ease both; }
 
+/* Viewer comment: white card, brand-color edge, above the lower third when both show. */
+.comment-wrap { left: 48px; max-width: 760px; }
+.comment { padding: 16px 26px 18px; border-radius: 12px; background: #fff; border-left: 8px solid var(--blue); box-shadow: 0 10px 30px rgba(0,0,0,.26); }
+.comment-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 14px; }
+.comment-tag { font-size: 14px; font-weight: 700; letter-spacing: .1em; color: var(--blue); }
+.comment-head b { font-size: 24px; font-weight: 700; color: var(--ink); overflow-wrap: anywhere; }
+.comment p { margin: 6px 0 0; font-size: 30px; font-weight: 600; color: var(--ink); line-height: 1.45; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+
 /* Bottom dock: ticker row above partner row, one shared label column. */
 .dock-row { position: relative; width: 100%; display: flex; align-items: stretch; }
 .dock-row .label { flex: none; width: var(--dock-label); display: flex; flex-direction: column; justify-content: center; gap: 1px; padding: 0 24px 0 48px; background: var(--blue); color: #fff; }

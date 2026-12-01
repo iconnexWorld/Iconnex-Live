@@ -128,9 +128,13 @@ async function execute(live, run) {
         if (!mic.muted && lastLevels[mic.name]?.some((level) => level > -59)) heard.add(mic.name);
       }
     }
-    const silent = microphones.filter((mic) => !heard.has(mic.name)).map((mic) => mic.alias || mic.label || mic.name);
+    const name = (mic) => mic.alias || mic.label || mic.name;
+    const muted = microphones.filter((mic) => mic.muted).map(name);
+    const silent = microphones.filter((mic) => !mic.muted && !heard.has(mic.name)).map(name);
     if (!microphones.length) step(current, 'warn', 'OBS ไม่มีไมค์ให้ตรวจ');
-    else if (silent.length) step(current, 'warn', `ไม่พบสัญญาณ · ${silent.join(', ')}`);
+    else if (muted.length || silent.length) {
+      step(current, 'warn', [muted.length && `ปิดเสียงอยู่ · ${muted.join(', ')}`, silent.length && `ไม่พบสัญญาณ · ${silent.join(', ')}`].filter(Boolean).join(' · '));
+    }
     else step(current, 'passed', 'พบสัญญาณจากมิเตอร์ OBS');
 
     step(current = 'safe', 'running');

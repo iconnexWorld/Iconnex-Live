@@ -187,6 +187,16 @@
     return sp ? { id: sp.id, name: sp.name, role: sp.role } : null;
   }, (d) => d ? `<div class="abs lt dock-follow ${d.role ? '' : 'solo'}" style="bottom:calc(var(--dock) + 40px)"><div class="lt-clip"><div class="lt-mark"><img src="${MARK_W}" alt=""></div><div class="lt-text"><div class="lt-name"><span>${esc(d.name)}</span></div>${d.role ? `<div class="lt-role"><span>${esc(d.role)}</span></div>` : ''}</div></div></div>` : ''];
 
+  // A viewer comment the operator puts on screen; sits above the lower third when both show.
+  R.comment = [() => {
+    const c = S.live.comment;
+    if (!c?.text) return null;
+    const lt = SCENE !== 'presentation' && !!R.lowerThird[0]();
+    return { at: c.at, name: c.name, text: c.text, lt };
+  }, (d) => d ? `<div class="abs comment-wrap dock-follow" style="bottom:calc(var(--dock) + ${d.lt ? 190 : 40}px)"><div class="comment upd a-rise ${IN(0)}">
+      <div class="comment-head"><span class="comment-tag">ความคิดเห็น</span>${d.name ? `<b>${esc(d.name)}</b>` : ''}</div>
+      <p>${esc(d.text)}</p></div></div>` : ''];
+
   // Partner as a corner card (bar mode lives in the dock below).
   R.partners = [() => {
     if (!cardShown()) return null;
@@ -499,10 +509,10 @@
   }];
 
   const LAYOUT = {
-    main: ['mainDown', 'logo', 'badge', 'client', 'dock', 'partners', 'promo', 'lowerThird'],
-    talk: ['talkStage', 'header', 'talkBadge', 'client', 'dock', 'partners', 'promo', 'lowerThird'],
+    main: ['mainDown', 'logo', 'badge', 'client', 'dock', 'partners', 'promo', 'lowerThird', 'comment'],
+    talk: ['talkStage', 'header', 'talkBadge', 'client', 'dock', 'partners', 'promo', 'lowerThird', 'comment'],
     // Presentation already names the speaker in its side column, so no lower third here.
-    presentation: ['presStage', 'presSide', 'presBadge', 'presSub', 'presFull', 'dock', 'promo'],
+    presentation: ['presStage', 'presSide', 'presBadge', 'presSub', 'presFull', 'dock', 'promo', 'comment'],
     starting: ['startingBg', 'startingBody', 'startingPeople', 'startingPartners'],
     brb: ['brbBg', 'brbBody', 'brbShowcase'],
     ending: ['endingBody', 'endingPartners'],

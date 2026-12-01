@@ -142,8 +142,10 @@ export class Rundown {
         }
         if (this.valid(run)) run.status = 'running';
       } else if (command === 'skip' && (run.entered || run.status !== 'running')) {
+        const outgoing = run.clip;
         this.advance(run);
         if (run.status !== 'complete') run.status = 'running';
+        else await this.leaveFinalClip(outgoing);
       } else if (run.status === 'failed' && command === 'retry') {
         const pending = run.prefetch;
         run.prefetch = null;
@@ -162,6 +164,11 @@ export class Rundown {
       this.changed();
     }
     void this.tick();
+  }
+
+  /** A rundown that ends on a clip would leave its last frame on air with the mics muted: go back like a played clip does. */
+  async leaveFinalClip(outgoing) {
+    if (outgoing && this.live.booth.current === outgoing) await this.live.booth.returnFrom(outgoing);
   }
 
   async mediaCommand(run, name) {
@@ -241,6 +248,7 @@ export class Rundown {
       if (reachedOut && !ended) await this.mediaCommand(run, 'PAUSE');
       if (!this.valid(run)) return;
       this.advance(run);
+      if (run.status === 'complete') return this.leaveFinalClip(outgoing);
       if (run.status === 'running' && run.steps[run.index].type === 'clip' && run.prefetch) {
         try {
           await this.enter(run, run.steps[run.index]);

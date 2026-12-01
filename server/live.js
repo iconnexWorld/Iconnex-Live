@@ -60,6 +60,8 @@ export class Live extends LiveDevices {
       audio: [], // [{name, label, muted, volumeDb, monitorType}]
       safe: { active: false, prevScene: null, prevMutes: {} },
       lowerThird: { speakerId: null, until: 0 },
+      comment: null, // { name, text, at } viewer comment on screen until hidden
+      recentComments: [], // last few shown, so the panel can put one back up quickly
       countdown: { endsAt: null },
       waitingPlayback: null,
       boothScreen: { on: false, muted: false }, // venue screen looping clips apart from Program
@@ -159,13 +161,13 @@ export class Live extends LiveDevices {
   snapshot(role) {
     const { show, station } = this.store;
     if (role === 'overlay') {
-      const { program, preview, studio, lowerThird, countdown, waitingPlayback, audio } = this.state;
+      const { program, preview, studio, lowerThird, comment, countdown, waitingPlayback, audio } = this.state;
       const partners = show.partners.map(({ id, name, tier, on, logo, mock }) => ({ id, name, tier, on, logo, ...(mock ? { mock: true } : {}) }));
       const waitingClipAudio = audio.some((channel) => channel.name === WAITING_AUDIO && !channel.muted);
       const waitingClips = show.waitingClips?.filter((clip) => clip.waiting !== false);
       const library = new Set(show.waitingClips?.map((clip) => clip.file));
       const boothScreen = { on: !!this.state.boothScreen?.on, clips: (show.booth?.loop || []).filter((file) => library.has(file)) };
-      return { show: { ...show, waitingClips, partners }, live: { program, preview, studio, lowerThird, countdown, waitingClipAudio, waitingPlayback, down: this.state.down, speaking: this.state.speaking, layout: this.layout(), manualScenes: station.manualScenes || [], booth: this.booth?.onAir() ?? null, boothScreen } };
+      return { show: { ...show, waitingClips, partners }, live: { program, preview, studio, lowerThird, comment, countdown, waitingClipAudio, waitingPlayback, down: this.state.down, speaking: this.state.speaking, layout: this.layout(), manualScenes: station.manualScenes || [], booth: this.booth?.onAir() ?? null, boothScreen } };
     }
     const mixer = new Map(station.mixerChannels.map((channel) => [channel.input, channel]));
     const audio = this.state.audio.map((channel) => {
@@ -814,6 +816,16 @@ export class Live extends LiveDevices {
         this.set({ lowerThird: { speakerId: a.speakerId, until: Date.now() + ms } });
         this.ltTimer = setTimeout(() => this.set({ lowerThird: { speakerId: null, until: 0 } }), ms);
         return;
+      }
+      case 'comment': {
+        if (a.text == null || a.text === '') return this.set({ comment: null });
+        if (typeof a.text !== 'string' || (a.name != null && typeof a.name !== 'string')) throw new Error('ข้อความคอมเมนต์ไม่ถูกต้อง');
+        const text = a.text.replace(/\s+/g, ' ').trim();
+        const name = (a.name || '').replace(/\s+/g, ' ').trim();
+        if (!text || text.length > 280 || name.length > 60) throw new Error('คอมเมนต์ยาวได้ 280 ตัวอักษร ชื่อ 60 ตัวอักษร');
+        const comment = { name, text, at: Date.now() };
+        const recent = [{ name, text }, ...this.state.recentComments.filter((c) => c.text !== text || c.name !== name)].slice(0, 5);
+        return this.set({ comment, recentComments: recent });
       }
       case 'safe': {
         const change = (this.safeChange || Promise.resolve()).catch(() => {}).then(() => a.on
