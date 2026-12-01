@@ -121,10 +121,32 @@ function backup(file, name) {
   if (!fs.existsSync(target)) fs.copyFileSync(file, target);
 }
 
+// Show presets: whole shows saved in slots 1–5 (data/presets/preset-N.json) to switch events in one press.
+export const PRESET_DIR = path.join(DATA_DIR, 'presets');
+export const PRESET_SLOTS = 5;
+const presetFile = (slot) => path.join(PRESET_DIR, `preset-${slot}.json`);
+const readPreset = (slot) => { try { return JSON.parse(fs.readFileSync(presetFile(slot), 'utf8')); } catch { return null; } };
+export const validPresetSlot = (slot) => Number.isInteger(slot) && slot >= 1 && slot <= PRESET_SLOTS;
+
+/** Media file names that saved presets point at: removing them from the live show must keep them on disk. */
+export function presetMedia() {
+  const files = new Set();
+  for (let slot = 1; slot <= PRESET_SLOTS; slot++) {
+    const show = readPreset(slot)?.show;
+    if (!show || typeof show !== 'object') continue;
+    for (const owner of [...(Array.isArray(show.partners) ? show.partners : []), show.event, show.client]) if (owner?.logo) files.add(owner.logo);
+    for (const file of Object.values(show.brand?.logos || {})) if (file) files.add(file);
+    for (const track of Object.values(show.sceneMusic || {})) if (track?.file) files.add(track.file);
+    for (const clip of Array.isArray(show.waitingClips) ? show.waitingClips : []) if (clip?.file) files.add(clip.file);
+  }
+  return files;
+}
+
 export function removePartnerLogo(show, file) {
   if (!file || path.basename(file) !== file || show.partners.some((partner) => partner.logo === file)) return;
   if (show.event?.logo === file || show.client?.logo === file) return;
   if (Object.values(show.brand?.logos || {}).includes(file)) return;
+  if (presetMedia().has(file)) return;
   fs.rm(path.join(PARTNER_DIR, file), { force: true }, () => {});
 }
 
@@ -182,6 +204,47 @@ export class Store {
 
   saveShow() {
     writeAtomic(this.showFile, this.show);
+  }
+
+  /** [{ slot, name, savedAt }] for slots 1–5; an empty slot has no name. */
+  listPresets() {
+    // Cached: the panel snapshot asks on every change.
+    return this._presets ??= Array.from({ length: PRESET_SLOTS }, (_, i) => {
+      const preset = readPreset(i + 1);
+      return preset?.show ? { slot: i + 1, name: String(preset.name || ''), savedAt: Number(preset.savedAt) || 0 } : { slot: i + 1 };
+    });
+  }
+
+  savePreset(slot, name) {
+    if (!validPresetSlot(slot)) throw new Error('เลือกช่อง Preset 1–5');
+    const label = String(name || '').trim().slice(0, 80)
+      || String(this.show.event?.name || this.show.info?.topic || '').trim().slice(0, 80) || `Preset ${slot}`;
+    fs.mkdirSync(PRESET_DIR, { recursive: true });
+    writeAtomic(presetFile(slot), { name: label, savedAt: Date.now(), show: this.show });
+    this._presets = null;
+  }
+
+  loadPreset(slot) {
+    if (!validPresetSlot(slot)) throw new Error('เลือกช่อง Preset 1–5');
+    const show = readPreset(slot)?.show;
+    if (!show || typeof show !== 'object') throw new Error(`Preset ${slot} ยังว่างอยู่`);
+    // Media deleted since the save is dropped, so nothing on screen points at a missing file.
+    const has = (dir, file) => typeof file === 'string' && path.basename(file) === file && fs.existsSync(path.join(dir, file));
+    for (const owner of [...(Array.isArray(show.partners) ? show.partners : []), show.event, show.client]) {
+      if (owner?.logo && !/^demo-[a-z-]+\.svg$/.test(owner.logo) && !has(PARTNER_DIR, owner.logo)) owner.logo = owner === show.event || owner === show.client ? '' : null;
+    }
+    for (const [slotName, file] of Object.entries(show.brand?.logos || {})) if (file && !has(PARTNER_DIR, file)) show.brand.logos[slotName] = '';
+    for (const [slotName, track] of Object.entries(show.sceneMusic || {})) if (track?.file && !has(SCENE_MUSIC_DIR, track.file)) show.sceneMusic[slotName] = null;
+    if (Array.isArray(show.waitingClips)) show.waitingClips = show.waitingClips.filter((clip) => has(WAITING_DIR, clip?.file));
+    // Guests are this setup's remote callers, not show content.
+    show.guests = this.show.guests;
+    this.replaceShow(show, `preset${slot}`);
+  }
+
+  deletePreset(slot) {
+    if (!validPresetSlot(slot)) throw new Error('เลือกช่อง Preset 1–5');
+    fs.rmSync(presetFile(slot), { force: true });
+    this._presets = null;
   }
 
   saveStation() {

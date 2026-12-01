@@ -6,7 +6,7 @@ import { BOOTH_DECKS, BOOTH_OVERLAY, BOOTH_SCREEN, PRES_CAM_SCENE, SCENES, SRC, 
 import { Installer } from './installer.js';
 import { DEVICE_KINDS, speakingNow } from './devices.js';
 import { SCENE_AUDIO_FADE_MS, SceneAudioFade } from './scene-audio.js';
-import { newId, removePartnerLogo, SCENE_MUSIC_DIR } from './store.js';
+import { newId, presetMedia, removePartnerLogo, SCENE_MUSIC_DIR } from './store.js';
 import { sceneMusicTracks } from './scene-music.js';
 import { isLocalHost } from './net.js';
 import { BoothPlayback } from './booth.js';
@@ -188,7 +188,8 @@ export class Live extends LiveDevices {
         devices: station.devices,
         boothMonitor: !!station.boothMonitor,
         httpPort: station.httpPort,
-        music: this.store.musicFile()?.split(/[\\/]/).pop() || null
+        music: this.store.musicFile()?.split(/[\\/]/).pop() || null,
+        presets: this.store.listPresets?.() || []
       }
     };
   }
@@ -404,8 +405,9 @@ export class Live extends LiveDevices {
       await this.syncSceneMusic();
       // Replaced tracks can be GBs each: drop files no slot uses any more (OBS has moved off them above).
       const used = new Set(Object.values(sceneMusicTracks(this.store.show.sceneMusic)).filter(Boolean).map(({ file }) => file));
+      const kept = presetMedia();
       for (const old of Object.values(sceneMusicTracks(previous))) {
-        if (old && !used.has(old.file) && !this.state.musicWarning) await fs.promises.rm(path.join(SCENE_MUSIC_DIR, old.file), { force: true }).catch(() => {});
+        if (old && !used.has(old.file) && !kept.has(old.file) && !this.state.musicWarning) await fs.promises.rm(path.join(SCENE_MUSIC_DIR, old.file), { force: true }).catch(() => {});
       }
       return this.state.musicWarning;
     });
@@ -589,6 +591,17 @@ export class Live extends LiveDevices {
         this.store.loadDemoShow();
         return this.showReplaced();
       }
+      case 'presetSave':
+        if (a.name != null && typeof a.name !== 'string') throw new Error('ชื่อ Preset ไม่ถูกต้อง');
+        this.store.savePreset(a.slot, a.name);
+        return this.hub.changed();
+      case 'presetLoad':
+        this.assertCanReplaceShow('โหลด Preset');
+        this.store.loadPreset(a.slot);
+        return this.showReplaced();
+      case 'presetDelete':
+        this.store.deletePreset(a.slot);
+        return this.hub.changed();
       case 'createCustomScene':
       case 'addSceneSource':
       case 'addCustomSceneSource':

@@ -3,7 +3,7 @@ import { copyFile, mkdir, open, readdir, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { randomUUID } from 'node:crypto';
-import { DATA_DIR, WAITING_DIR as DIR } from './store.js';
+import { DATA_DIR, WAITING_DIR as DIR, presetMedia } from './store.js';
 import { serveMediaFile } from './media-file.js';
 
 export const FILE = /^[\da-f-]{36}\.(mp4|webm)$/;
@@ -51,7 +51,8 @@ export async function removeWaitingClip(store, file) {
   // A rundown step pointing at a deleted clip would block every later rundown start.
   const nextRundown = rundown && { ...rundown, steps: rundown.steps.filter((step) => step.type !== 'clip' || step.file !== file) };
   savePlaylist(store, clips.filter((clip) => clip.file !== file), nextBooth, nextRundown);
-  await discard(file);
+  // A saved preset still needs the file to bring the clip back.
+  if (!presetMedia().has(file)) await discard(file);
   return true;
 }
 

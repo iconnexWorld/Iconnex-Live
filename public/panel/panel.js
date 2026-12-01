@@ -1156,7 +1156,17 @@
     }).join('');
     const L = S.live;
     const canLoadTemplate = !L.stream.active && !L.record.active && !L.install.running;
+    const day = (ms) => new Date(ms).toLocaleString('th-TH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    const presets = (S.station.presets || []).map((p) => `<div class="preset-row">
+        <span class="preset-no">${p.slot}</span>
+        <span class="preset-name">${p.name ? `<b>${esc(p.name)}</b><small>เซฟเมื่อ ${esc(day(p.savedAt))}</small>` : '<span class="muted">ว่าง</span>'}</span>
+        <span class="preset-actions">${p.name ? `<button class="btn sm" data-act="presetLoad" data-v="${p.slot}" ${canLoadTemplate ? '' : 'disabled'}>โหลด</button>` : ''}
+          <button class="btn sm ghost" data-act="presetSave" data-v="${p.slot}">${p.name ? 'เซฟทับ' : 'เซฟ'}</button>
+          ${p.name ? `<button class="btn icon" data-act="presetDelete" data-v="${p.slot}" aria-label="ลบ Preset ${p.slot}">${icon(IC.trash, 18)}</button>` : ''}</span></div>`).join('');
     paint('viewInfo', `
+      <div class="card"><div class="card-title"><div class="t"><b>Preset รายการ 1–5</b><span>เซฟข้อมูลไลฟ์ทั้งชุด (หัวข้อ ผู้พูด Partner โลโก้งาน Ticker เพลง) แล้วสลับงานได้ในปุ่มเดียว</span></div></div>
+        <div class="preset-list">${presets}</div>
+        <span class="small muted">โหลด Preset ได้เมื่อไม่ได้ไลฟ์หรืออัดวิดีโอ · ระบบสำรองข้อมูลก่อนโหลดทุกครั้ง · กล้อง ไมค์ และลิงก์แขกของเครื่องนี้ไม่เปลี่ยน</span></div>
       <div class="card"><div class="card-title"><div class="t"><b>ข้อความบนจอ</b><span>พิมพ์แล้วขึ้นจอทันที · ป้ายสีฟ้าบอกว่าข้อความไปขึ้นที่ Scene ไหน</span></div></div>
         <div class="group"><h3>เทมเพลตรายการตัวอย่าง</h3>
         <div class="row template-actions"><button class="btn" data-act="loadDemoShow" ${canLoadTemplate ? '' : 'disabled'}>ใช้เทมเพลต</button>
@@ -1809,6 +1819,31 @@
         ui.tab = 'info';
         ui.ptab = 'more';
         onTab();
+        break;
+      }
+      case 'presetSave': {
+        const slot = Number(v);
+        const old = (S.station.presets || []).find((p) => p.slot === slot);
+        if (old?.name && !await ask(`เซฟข้อมูลไลฟ์ตอนนี้ทับ Preset ${slot} “${old.name}” หรือไม่?`)) break;
+        if (await act('presetSave', { slot })) toast(`เซฟ Preset ${slot} แล้ว`);
+        break;
+      }
+      case 'presetLoad': {
+        const slot = Number(v);
+        const p = (S.station.presets || []).find((x) => x.slot === slot);
+        if (!p?.name || !await ask(`โหลด Preset ${slot} “${p.name}” แทนข้อมูลไลฟ์ตอนนี้หรือไม่? ระบบจะสำรองข้อมูลเดิมไว้ในโฟลเดอร์ data`)) break;
+        if (await act('presetLoad', { slot })) {
+          ui.editingSpeaker = null;
+          ui.openCompanies.clear();
+          toast(`โหลด Preset ${slot} แล้ว`);
+        }
+        break;
+      }
+      case 'presetDelete': {
+        const slot = Number(v);
+        const p = (S.station.presets || []).find((x) => x.slot === slot);
+        if (!p?.name || !await ask(`ลบ Preset ${slot} “${p.name}” หรือไม่? ข้อมูลไลฟ์ตอนนี้ไม่เปลี่ยน`)) break;
+        act('presetDelete', { slot });
         break;
       }
       case 'spEdit': ui.editingSpeaker = ui.editingSpeaker === v ? null : v; break;

@@ -48,7 +48,7 @@
   const boothLocation = () => {
     const e = S.show.event || {};
     const name = String(e.name || '').trim(), place = String(e.place || '').trim();
-    if (name || place || e.logo) return { name, place, logo: e.logo || '' };
+    if (name || place || e.logo) return { name, place, logo: S.show.overlays.logo ? '' : e.logo || '' };
     const loc = String(S.show.booth?.location || '').trim();
     return loc ? { name: loc, place: '', logo: '' } : null;
   };
@@ -65,6 +65,9 @@
     return b?.duration ? mmss(b.duration - (Date.now() - b.startedAt)) : '';
   };
   const pairedLogo = (p) => p ? `<span class="booth-sponsor"><img src="/media/partners/${esc(p.logo)}" alt="${esc(p.name)}"></span>` : '';
+  // The event's logo sits beside ours (× between) wherever our logo shows.
+  const eventLogo = () => S.show.event?.logo || '';
+  const coLogo = (cls = '') => eventLogo() ? `<span class="co-logo ${cls}"><i>×</i><img src="/media/partners/${esc(eventLogo())}" alt="${esc(S.show.event?.name || '')}"></span>` : '';
   // Talk boxes and the active camera, resolved by the server (server/devices.js).
   const talkBoxes = () => S.live.layout?.talk || [];
   const manualLayout = () => S.live.manualScenes?.includes(SCENE);
@@ -166,7 +169,7 @@
   // Each: [selector(state) -> any JSON-able, render(data) -> html]
   const R = {};
 
-  R.logo = [() => ({ on: S.show.overlays.logo, sponsor: boothSponsor() }), ({ on, sponsor }) => on || sponsor ? `<div class="abs logo-pill upd a-drop ${IN(0, 'drop')}"><img class="mark" src="${MARK_W}" alt=""><img class="word" src="${WORD_W}" alt="${esc(S.show.brand.name)}">${pairedLogo(sponsor)}</div>` : ''];
+  R.logo = [() => ({ on: S.show.overlays.logo, sponsor: boothSponsor(), co: eventLogo() }), ({ on, sponsor }) => on || sponsor ? `<div class="abs logo-pill upd a-drop ${IN(0, 'drop')}"><img class="mark" src="${MARK_W}" alt=""><img class="word" src="${WORD_W}" alt="${esc(S.show.brand.name)}">${on ? coLogo() : ''}${pairedLogo(sponsor)}</div>` : ''];
 
   R.badge = [() => ({ on: S.show.overlays.badge, loc: boothLocation() }), ({ on, loc }) => on ? badgeHtml(`upd a-drop ${IN(80, 'drop')}`, loc) : ''];
 
@@ -324,8 +327,8 @@
   // Main: the camera's picture is gone → brand colour and logo instead of a black screen.
   R.mainDown = [() => camDown(S.live.layout?.camera?.id), (down) => down ? `<div class="abs main-down upd a-fade in">${downHtml(true)}</div>` : ''];
 
-  R.header = [() => ({ topic: S.show.info.topic, sponsor: boothSponsor() }), (d) => `<div class="abs header ${d.sponsor ? 'paired' : ''}">
-      <div class="logo-pill ${IN(0, 'drop')}"><img class="mark" src="${MARK_W}" alt=""><img class="word" src="${WORD_W}" alt="">${pairedLogo(d.sponsor)}</div>
+  R.header = [() => ({ topic: S.show.info.topic, sponsor: boothSponsor(), co: eventLogo() }), (d) => `<div class="abs header ${d.sponsor ? 'paired' : ''}">
+      <div class="logo-pill ${IN(0, 'drop')}"><img class="mark" src="${MARK_W}" alt=""><img class="word" src="${WORD_W}" alt="">${coLogo()}${pairedLogo(d.sponsor)}</div>
       <div class="topic upd a-rise ${IN(120)}">${d.topic ? `<span>${esc(d.topic)}</span>` : ''}</div>
     </div>`];
   // Own region (not inside the header) so turning it on/off animates in and out.
@@ -333,8 +336,8 @@
 
   // Insert clip: same co-brand and LIVE spots as the interview, so nothing jumps at the cut.
   // Loop (big screen at the booth): only a small corner mark.
-  R.boothBrand = [() => ({ mode: boothMode(), sponsor: boothSponsor() }), ({ mode, sponsor }) => {
-    if (mode === 'insert') return `<div class="abs logo-pill upd a-drop ${IN(0, 'drop')}"><img class="mark" src="${MARK_W}" alt=""><img class="word" src="${WORD_W}" alt="${esc(S.show.brand.name)}">${pairedLogo(sponsor)}</div>`;
+  R.boothBrand = [() => ({ mode: boothMode(), sponsor: boothSponsor(), co: eventLogo() }), ({ mode, sponsor }) => {
+    if (mode === 'insert') return `<div class="abs logo-pill upd a-drop ${IN(0, 'drop')}"><img class="mark" src="${MARK_W}" alt=""><img class="word" src="${WORD_W}" alt="${esc(S.show.brand.name)}">${coLogo()}${pairedLogo(sponsor)}</div>`;
     if (mode === 'loop') return `<div class="abs logo-pill booth-mark upd a-fade ${IN(0)}"><img class="mark" src="${MARK_W}" alt=""><img class="word" src="${WORD_W}" alt="${esc(S.show.brand.name)}">${pairedLogo(sponsor)}</div>`;
     return '';
   }];
@@ -354,8 +357,8 @@
 
   R.presBadge = [() => !presFull() && S.show.overlays.badge, (on) => on ? `<span class="abs live-chip pres-chip upd a-drop ${IN(120, 'drop')}"><i></i>LIVE</span>` : ''];
 
-  R.presSide = [() => (presFull() ? null : { sp: S.show.speakers[0] || null, topic: S.show.overlays.qr && S.show.info.promoUrl ? '' : S.show.info.topic }), (d) => d ? `
-    <div class="abs pres-side ${IN(0, 'drop')}"><div class="logo-pill"><img class="mark" src="${MARK_W}" alt=""><img class="word" src="${WORD_W}" alt=""></div></div>
+  R.presSide = [() => (presFull() ? null : { sp: S.show.speakers[0] || null, topic: S.show.overlays.qr && S.show.info.promoUrl ? '' : S.show.info.topic, co: eventLogo() }), (d) => d ? `
+    <div class="abs pres-side ${IN(0, 'drop')}"><div class="logo-pill"><img class="mark" src="${MARK_W}" alt=""><img class="word" src="${WORD_W}" alt="">${coLogo('sm')}</div></div>
     <div class="abs pres-info">${d.sp ? `<div class="n upd ${IN(150)}">${esc(d.sp.name)}</div><div class="r upd ${IN(220)}">${esc(d.sp.role)}</div>` : ''}
       ${d.topic ? `<hr class="in a-line" style="--d:300ms"><div class="k ${IN(360)}">TOPIC</div><div class="t ${IN(420)}">${esc(d.topic)}</div>` : ''}</div>` : ''];
 
@@ -376,8 +379,8 @@
     <div class="abs full blue"></div>
     <img class="abs motif" src="${MARK_W}" alt="" style="right:-420px;top:-200px;width:1300px;height:1300px">`];
 
-  R.startingBody = [() => ({ topic: S.show.info.topic || `ไลฟ์สดจาก ${S.show.brand.name}`, tagline: S.show.brand.tagline }), (d) => `
-    <div class="abs brand-row on-blue ${IN(0, 'drop')}"><img class="mark" src="${MARK_W}" alt=""><div><img class="word" src="${WORD_W}" alt=""><div class="tag">${esc(d.tagline)}</div></div></div>
+  R.startingBody = [() => ({ topic: S.show.info.topic || `ไลฟ์สดจาก ${S.show.brand.name}`, tagline: S.show.brand.tagline, co: eventLogo() }), (d) => `
+    <div class="abs brand-row on-blue ${IN(0, 'drop')}"><img class="mark" src="${MARK_W}" alt=""><div><img class="word" src="${WORD_W}" alt=""><div class="tag">${esc(d.tagline)}</div></div>${coLogo('lg')}</div>
     <div class="abs ss-main" style="color:#fff">
       <div class="eyebrow ${IN(150, 'fade')}"><span class="ln in a-line" style="--d:150ms"></span>STARTING SOON · เริ่มไลฟ์เร็วๆ นี้</div>
       ${d.topic ? `<div class="topic ${IN(260, 'up')}">${esc(d.topic)}</div>` : ''}
@@ -399,8 +402,8 @@
   }];
 
   // Waiting
-  R.waitingBody = [() => ({ name: S.show.brand.name, tagline: S.show.brand.tagline }), (d) => `
-    <div class="abs brand-row on-blue ${IN(0, 'drop')}"><img class="mark" src="${MARK_W}" alt=""><div><img class="word" src="${WORD_W}" alt="${esc(d.name)}"><div class="tag">${esc(d.tagline)}</div></div></div>
+  R.waitingBody = [() => ({ name: S.show.brand.name, tagline: S.show.brand.tagline, co: eventLogo() }), (d) => `
+    <div class="abs brand-row on-blue ${IN(0, 'drop')}"><img class="mark" src="${MARK_W}" alt=""><div><img class="word" src="${WORD_W}" alt="${esc(d.name)}"><div class="tag">${esc(d.tagline)}</div></div>${coLogo('lg')}</div>
     <div class="abs wait-main">
       <div class="eyebrow ${IN(120, 'fade')}"><span class="ln in a-line" style="--d:120ms"></span>WAITING</div>
       <h1 class="${IN(200, 'up')}">รอเริ่มรายการ</h1>
@@ -460,8 +463,8 @@
     <div class="abs full white"></div>
     <img class="abs motif" src="${MARK_B}" alt="" style="left:-380px;bottom:-520px;width:1200px;height:1200px;opacity:.06">`];
 
-  R.brbBody = [() => ({ msg: S.show.info.brbMessage || 'ขอพักสักครู่ แล้วจะกลับมาต่อในไม่ช้า' }), (d) => `
-    <div class="abs brand-row ${IN(0, 'drop')}"><img class="mark" src="${MARK_B}" alt="" style="width:64px;height:64px"><img class="word" src="${WORD_B}" alt="" style="height:26px;width:234px"></div>
+  R.brbBody = [() => ({ msg: S.show.info.brbMessage || 'ขอพักสักครู่ แล้วจะกลับมาต่อในไม่ช้า', co: eventLogo() }), (d) => `
+    <div class="abs brand-row ${IN(0, 'drop')}"><img class="mark" src="${MARK_B}" alt="" style="width:64px;height:64px"><img class="word" src="${WORD_B}" alt="" style="height:26px;width:234px">${coLogo('lg on-light')}</div>
     <div class="abs brb-main">
       <div class="eyebrow ${IN(120, 'fade')}"><span class="ln in a-line" style="--d:120ms"></span>BE RIGHT BACK</div>
       <h1 class="${IN(200, 'up')}">พักสักครู่</h1>
@@ -481,20 +484,20 @@
   }];
 
   // Ending
-  R.endingBody = [() => ({ brand: S.show.brand }), (d) => {
+  R.endingBody = [() => ({ brand: S.show.brand, co: eventLogo() }), (d) => {
     const s = d.brand.socials || {};
     const rows = [['Facebook', s.facebook], ['LINE OA', s.line], ['Website', s.website]].filter((r) => r[1]);
     return `<div class="abs full blue"></div>
       <img class="abs motif" src="${MARK_W}" alt="" style="left:-300px;top:-300px;width:1100px;height:1100px;opacity:.06">
       <div class="abs end-left">
-        <img class="mark ${IN(0, 'pop')}" src="${MARK_W}" alt=""><img class="word ${IN(100)}" src="${WORD_W}" alt="${esc(d.brand.name)}">
+        <div class="end-marks"><img class="mark ${IN(0, 'pop')}" src="${MARK_W}" alt="">${d.co ? `<span class="${IN(120, 'pop')}">${coLogo('xl')}</span>` : ''}</div><img class="word ${IN(100)}" src="${WORD_W}" alt="${esc(d.brand.name)}">
         <div class="tag ${IN(160)}">${esc(d.brand.tagline)}</div>
         <h1 class="${IN(260, 'up')}">ขอบคุณที่รับชม</h1><div class="en ${IN(380, 'fade')}">THANK YOU FOR WATCHING</div>
         ${rows.length ? `<div class="socials">${rows.map(([l, v], i) => `<div class="${IN(480 + i * 90, 'left')}"><span>${l}</span>${esc(v)}</div>`).join('')}</div>` : ''}
       </div>`;
   }];
 
-  R.endingPartners = [() => ({ list: pmini(), url: S.show.info.promoUrl, cap: S.show.info.promoCaption }), (d) => {
+  R.endingPartners = [() => ({ list: pmini(), url: S.show.info.promoUrl, cap: S.show.info.promoCaption, event: eventLogo() ? { logo: eventLogo(), name: S.show.event.name || '', place: S.show.event.place || '' } : null }), (d) => {
     const main = d.list.find((p) => p.tier === 'main');
     const rest = d.list.filter((p) => p !== main).slice(0, 9);
     const mainHtml = main ? `<div class="mainp ${IN(420, 'pop')}"><small>MAIN PARTNER</small>${logoImg(main)}</div>` : '';
@@ -504,8 +507,12 @@
     const maxH = main ? 320 : 560; // leave room for the Main Partner box
     const grid = rest.length ? `<div class="grid" style="grid-template-columns:repeat(${cols},minmax(0,1fr));max-height:${Math.min(maxH, rows * 220)}px">${rest.map((p, i) => `<div class="cell ${IN(520 + i * 70, 'pop')}">${p.logo ? `<img src="/media/partners/${esc(p.logo)}" alt="${esc(p.name)}">` : esc(p.name)}</div>`).join('')}</div>` : '';
     const promo = d.url ? `<div class="promo-row ${IN(700)}"><img src="${qrUrl(d.url)}" alt=""><div class="cap"><small>SCAN ME</small>${esc(d.cap || 'สแกนเพื่อดูรายละเอียด')}</div></div>` : '';
-    if (!mainHtml && !grid && !promo) return '';
-    return `<div class="abs end-right ${IN(250, 'right')}"><div class="label ${IN(380, 'fade')}"><b>OUR PARTNERS</b><span>ขอบคุณพันธมิตรที่ร่วมสนับสนุน</span></div>${mainHtml}${grid}${promo}</div>`;
+    // No partners yet: the card is about the event instead of standing empty.
+    const ev = !mainHtml && !grid && d.event;
+    const evHtml = ev ? `<div class="end-event ${IN(420, 'pop')}"><img src="/media/partners/${esc(ev.logo)}" alt="">${ev.name ? `<b>${esc(ev.name)}</b>` : ''}${ev.place ? `<span>${esc(ev.place)}</span>` : ''}</div>` : '';
+    if (!mainHtml && !grid && !promo && !evHtml) return '';
+    const label = ev ? '<b>LIVE FROM</b><span>ถ่ายทอดสดจากงาน</span>' : mainHtml || grid ? '<b>OUR PARTNERS</b><span>ขอบคุณพันธมิตรที่ร่วมสนับสนุน</span>' : '';
+    return `<div class="abs end-right ${IN(250, 'right')}">${label ? `<div class="label ${IN(380, 'fade')}">${label}</div>` : ''}${mainHtml}${grid}${evHtml}${promo}</div>`;
   }];
 
   const LAYOUT = {

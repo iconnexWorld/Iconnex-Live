@@ -77,6 +77,31 @@ img { display: block; }
 .logo-pill:has(.booth-sponsor) { padding-right: 13px; }
 .logo-pill .booth-sponsor { margin-left: 6px; }
 .booth-sponsor img { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
+/* Event co-brand: our logo × theirs. The round badge is bigger than the pill so it reads first-glance. */
+.co-logo { display: flex; align-items: center; gap: 14px; flex: none; margin-left: 6px; }
+.co-logo i { font-style: normal; font-size: 22px; font-weight: 300; line-height: 1; color: #fff; opacity: .7; }
+.co-logo img { display: block; width: 60px; height: 60px; object-fit: contain; filter: drop-shadow(0 2px 6px rgba(0,0,0,.22)); }
+/* Event badge ~1.1x our mark everywhere, so the two logos weigh the same. */
+/* Main pill: mark 52, badge 60; centre level with the LIVE badge (78px). */
+.logo-pill:has(.co-logo) { height: 80px; top: 38px; padding: 0 12px 0 14px; border-radius: 14px; }
+.logo-pill:has(.co-logo) .mark { width: 52px; height: 52px; }
+/* Talk header: mark 42, badge 48. */
+.header .co-logo { gap: 12px; margin-left: 2px; }
+.header .co-logo img { width: 48px; height: 48px; }
+.header .logo-pill:has(.co-logo) { padding-right: 10px; }
+.co-logo.sm img { width: 46px; height: 46px; }
+.pres-side .logo-pill:has(.co-logo) { padding-right: 8px; }
+/* Starting / Waiting: mark 76, badge 84. BRB: mark 64, badge 72. */
+.co-logo.lg { margin-left: 22px; gap: 20px; }
+.co-logo.lg i { font-size: 30px; }
+.co-logo.lg img { width: 84px; height: 84px; }
+.co-logo.on-light i { color: var(--ink); opacity: .45; }
+.co-logo.on-light img { width: 72px; height: 72px; filter: drop-shadow(0 3px 10px rgba(10,31,68,.16)); }
+/* Ending: mark 120, badge 132. */
+.co-logo.xl { margin-left: 26px; gap: 26px; }
+.co-logo.xl i { font-size: 38px; }
+.co-logo.xl img { width: 132px; height: 132px; }
+.end-marks { display: flex; align-items: center; margin-bottom: 14px; }
 
 .badge { right: 48px; top: 54px; display: flex; align-items: center; height: 48px; border-radius: 10px; background: #fff; box-shadow: 0 6px 24px rgba(0,0,0,.22); overflow: hidden; }
 .badge .live { display: flex; align-items: center; gap: 10px; padding: 0 16px; font-weight: 800; font-size: 19px; letter-spacing: .1em; }
@@ -255,6 +280,7 @@ img { display: block; }
 /* An event name in the Talk badge needs more room: the header topic gives way. */
 .talk-badge .loc { max-width: 540px; }
 #stage:has(.talk-badge .loc) .header { right: 780px; }
+#stage:has(.talk-badge .loc):has(.header .co-logo) .header { right: 640px; }
 
 /* ---------- Presentation ---------- */
 .pres-side { left: 1440px; top: 40px; width: 440px; }
@@ -441,6 +467,10 @@ img { display: block; }
 .end-right .grid { flex: 1; min-height: 0; display: grid; grid-auto-rows: minmax(0, 1fr); gap: 16px; max-height: 560px; }
 .end-right .grid .cell { min-height: 0; border-radius: 12px; border: 1px solid #E1E7F0; display: flex; align-items: center; justify-content: center; padding: 18px; font-size: 24px; font-weight: 700; text-align: center; overflow: hidden; }
 .end-right .grid img { width: 100%; height: 100%; object-fit: contain; }
+.end-right .end-event { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; text-align: center; }
+.end-right .end-event img { width: 360px; height: 360px; max-height: 100%; object-fit: contain; margin-bottom: 14px; filter: drop-shadow(0 8px 20px rgba(10,31,68,.18)); }
+.end-right .end-event b { font-size: 34px; font-weight: 700; line-height: 1.3; }
+.end-right .end-event span { font-size: 22px; color: var(--muted); }
 .end-right .promo-row { flex: none; margin-top: auto; display: flex; align-items: center; gap: 20px; padding-top: 24px; border-top: 1px solid #E1E7F0; }
 .end-right .promo-row img { width: 140px; height: 140px; }
 .end-right .promo-row .cap { font-size: 22px; font-weight: 600; line-height: 1.4; }

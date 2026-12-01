@@ -837,3 +837,12 @@ body[data-tool=talk] .pane-talk { display: flex; }
 .comment-live .small { color: var(--on); font-weight: 600; }
 .comment-live p { margin: 0; line-height: 1.45; overflow-wrap: anywhere; }
 .comment-live .btn { align-self: flex-start; }
+
+/* Show presets 1-5 */
+.preset-list { display: flex; flex-direction: column; gap: 8px; }
+.preset-row { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 10px 8px 12px; border-radius: 12px; background: var(--raise); }
+.preset-no { flex: none; width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; background: var(--raise2); font-weight: 700; font-size: 15px; }
+.preset-name { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.preset-name b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.preset-name small { font-size: 12px; color: var(--muted); }
+.preset-actions { flex: none; display: flex; align-items: center; gap: 6px; }
