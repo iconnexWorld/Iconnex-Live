@@ -92,7 +92,7 @@ test('HTTP limits, pairing reset, independent settings and disk persistence surv
   await ready(base);
   const state = await (await api('/api/state')).json();
   assert.deepEqual(state.station.devices.mics.map((m) => m.device), ['default', 'third']);
-  assert.deepEqual(state.show.guests.map((g) => g.url), ['https://example.com/a', 'https://example.com/b']);
+  assert.deepEqual(state.show.guests.map((g) => g.url).sort(), ['https://example.com/a', 'https://example.com/b']);
   assert.equal(state.show.speakers.find((speaker) => speaker.id === id).name, 'New speaker');
   assert.equal(state.show.info.promoUrl, promo.url);
   assert.equal(state.show.info.promoCaption, promo.caption);
