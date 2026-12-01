@@ -27,17 +27,21 @@ export const BOOTH_SCREEN = { obs: 'IX · Booth Screen', input: 'IX Booth Screen
 
 export const SRC = {
   music: 'IX Music',
+  sharedMusic: 'IX Music · Shared',
   transition: 'IX Transition',
   overlay: (id) => `IX Overlay · ${sceneById(id).en}`
 };
 
 export const CANVAS = { w: 1920, h: 1080 };
+export const FULL_FRAME = { x: 0, y: 0, ...CANVAS };
 
 export const MUSIC_SLOTS = {
   waiting: { label: 'Waiting / เริ่มเร็ว ๆ นี้', input: 'IX Music · Waiting', scenes: ['waiting', 'starting'], loop: true },
   brb: { label: 'พักสักครู่', input: 'IX Music · BRB', scenes: ['brb'], loop: true },
   ending: { label: 'จบรายการ', input: 'IX Music · Ending', scenes: ['ending'], loop: false }
 };
+
+export const MUSIC_SCENE_IDS = new Set(Object.values(MUSIC_SLOTS).flatMap(({ scenes }) => scenes));
 
 // Talk: frames live in a 1760×800 box at (80,136). Each frame has an 8px white border;
 // video sits inside the border. 1 and 2 frames sit centred in a row; 3 (one big + two

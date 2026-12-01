@@ -74,7 +74,12 @@
   const talkCount = () => talkBoxes().length || 1;
   // Count 2 fills the width; 1, 3 and 4 leave a right column for the QR and Partner card.
   const talkColumn = () => !manualLayout() && talkCount() !== 2;
-  const camDown = (id) => !!id && (S.live.down || []).includes(id);
+  const camDown = (id) => !!id && ((S.live.down || []).includes(id) || (S.live.cameraFrames?.[SCENE] || []).includes(id));
+  const activeCamDown = () => {
+    if (!S.live.cameraRecovering) return camDown(S.live.layout?.camera?.id);
+    const id = S.live.cameraOnAir?.[SCENE];
+    return id === null || camDown(id);
+  };
   const presFull = () => !manualLayout() && SCENE === 'presentation' && S.live.layout?.pres === 'full';
   const downHtml = (big) => `<div class="cam-down ${big ? 'big' : ''}"><img src="${MARK_W}" alt=""></div>`;
   const platedSpeakers = () => (manualLayout() || S.live.layout?.names === false ? [] : talkBoxes().map((b) => b.speakerId).filter(Boolean));
@@ -325,7 +330,7 @@
   }];
 
   // Main: the camera's picture is gone → brand colour and logo instead of a black screen.
-  R.mainDown = [() => camDown(S.live.layout?.camera?.id), (down) => down ? `<div class="abs main-down upd a-fade in">${downHtml(true)}</div>` : ''];
+  R.mainDown = [activeCamDown, (down) => down ? `<div class="abs main-down upd a-fade in">${downHtml(true)}</div>` : ''];
 
   R.header = [() => ({ topic: S.show.info.topic, sponsor: boothSponsor(), co: eventLogo() }), (d) => `<div class="abs header ${d.sponsor ? 'paired' : ''}">
       <div class="logo-pill ${IN(0, 'drop')}"><img class="mark" src="${MARK_W}" alt=""><img class="word" src="${WORD_W}" alt="">${coLogo()}${pairedLogo(d.sponsor)}</div>
@@ -347,7 +352,7 @@
       ${d.duration ? `<div class="bar"><i style="animation-duration:${d.duration}ms;animation-delay:${d.startedAt - Date.now()}ms"></i></div>` : ''}
     </div>` : ''];
 
-  R.presStage = [() => ({ down: camDown(S.live.layout?.camera?.id), full: presFull() }), ({ down, full }) => {
+  R.presStage = [() => ({ down: activeCamDown(), full: presFull() }), ({ down, full }) => {
     // Full: the screen is the whole picture; only a ring around the round camera.
     if (full) return `<div class="abs pres-ring upd a-pop ${IN(150, 'pop')}">${down ? downHtml(false) : ''}</div>`;
     const holes = [innerOf(PRES.screen), innerOf(PRES.camera)];
@@ -849,7 +854,7 @@
 
   // Live connection over WebSocket. OBS's embedded browser allows only 6 HTTP
   // connections per host, so overlays on EventSource would starve each other.
-  let fresh = true, firstState = true;
+  let fresh = true, firstState = true, coverSent;
   function connect() {
     const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const ws = new WebSocket(`${protocol}//${location.host}/ws?k=${encodeURIComponent(KEY)}`);
@@ -872,6 +877,15 @@
         render();
         followProgram(firstState);
         firstState = false;
+        const cover = S.live.presentationCover;
+        if (SCENE === 'presentation' && S.live.program === SCENE && cover && cover !== coverSent) {
+          coverSent = cover;
+          requestAnimationFrame(() => requestAnimationFrame(() => {
+            if (S.live.presentationCover === cover && S.live.program === SCENE) {
+              fetch(`/api/presentation-covered?k=${encodeURIComponent(KEY)}&id=${encodeURIComponent(cover)}`, { method: 'POST' }).catch(() => {});
+            }
+          }));
+        }
       } else if (event === 'wipe') wipe?.play();
     };
     ws.onclose = () => {

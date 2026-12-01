@@ -103,10 +103,6 @@
       case 'transition': return { apply: (s) => { s.show.transition = p.kind; }, done: (s) => s.show.transition === p.kind };
       case 'audioFade': return { apply: (s) => { s.show.audioFade = p.on; }, done: (s) => s.show.audioFade === p.on };
       case 'studio': return { apply: (s) => { s.live.studio = p.on; }, done: (s) => s.live.studio === p.on };
-      case 'camera': return {
-        apply: (s) => { s.show.activeCamera = p.id; const cam = s.station.devices.cameras.find((c) => c.id === p.id); if (cam && s.live.layout) s.live.layout.camera = { id: cam.id, obs: cam.obs }; },
-        done: (s) => s.live.layout?.camera?.id === p.id
-      };
       case 'talk': {
         if (p.count == null) return null;
         return {
@@ -120,7 +116,6 @@
         };
       }
       case 'partnerMode': return { apply: (s) => { s.show.partnerMode = p.mode; }, done: (s) => s.show.partnerMode === p.mode };
-      case 'presLayout': return { apply: (s) => { s.show.presLayout = p.mode; }, done: (s) => s.show.presLayout === p.mode };
       case 'safe': {
         const back = S.live.safe.prevScene;
         return {
@@ -261,7 +256,7 @@
       const channel = L.audio.find((a) => a.name === name);
       return channel?.alias || channel?.label || name;
     }).join(', ');
-    const safeProblems = [
+    const safeProblems = L.safe.restoreFailed?.length ? [`คืนเสียงไมค์ไม่สำเร็จ: ${safeMics(L.safe.restoreFailed)}`] : [
       L.safe.sceneFailed && 'OBS ยังไม่ยืนยันฉากพัก',
       L.safe.unmuted?.length && `ไมค์ยังเปิดอยู่: ${safeMics(L.safe.unmuted)}`,
       L.safe.unverified?.length && `ยืนยันการปิดไมค์ไม่ได้: ${safeMics(L.safe.unverified)}`
@@ -272,9 +267,13 @@
     else if (!L.installed) banner = `<div class="banner"><span class="t">ยังไม่ได้ติดตั้ง Scene ของ Iconnex Live ใน OBS เครื่องนี้</span>${go('ติดตั้ง')}</div>`;
     else if (safeProblems.length) {
       banner = `<div class="banner bad" role="alert"><span class="t"><b>Safe ยังไม่สมบูรณ์</b> · ${esc(safeProblems.join(' · '))}</span></div>`;
-    } else if (L.down?.length) {
-      const lost = S.station.devices.cameras.filter((c) => L.down.includes(c.id)).map((c) => c.name).join(', ');
-      banner = `<div class="banner bad" role="alert"><span class="t"><b>${esc(lost)} หลุด</b> · คนดูเห็นโลโก้แทนภาพ ตรวจสายกล้องหรือเปลี่ยนกล้อง</span>${go('ดูอุปกรณ์')}</div>`;
+    } else if (L.down?.length || Object.keys(L.cameraFrames || {}).length || L.videoRecovering) {
+      const names = (ids) => S.station.devices.cameras.filter((c) => ids.includes(c.id)).map((c) => c.name).join(', ');
+      const signal = L.down?.length ? `<b>กล้องไม่มีสัญญาณ</b> · ${esc(names(L.down))}` : '';
+      const frames = Object.entries(L.cameraFrames || {}).map(([id, ids]) => `${S.scenes.find((s) => s.id === id)?.th || id} (${names(ids)})`);
+      const frame = frames.length ? `<b>ภาพในกรอบฉากผิด</b> · ${esc(frames.join(', '))}` : '';
+      const recovery = L.videoRecovering ? 'กำลังรอ OBS ยืนยันการคืนภาพหรือรูปแบบฉาก' : '';
+      banner = `<div class="banner bad" role="alert"><span class="t">${[signal, frame, recovery].filter(Boolean).join('<br>')}</span>${go('ดูอุปกรณ์')}</div>`;
     }
     paint('banner', banner);
     const mockPartners = S.show.partners.some(({ mock, on }) => mock && on);
@@ -289,7 +288,8 @@
     renderAudio();
     renderMonitor();
     const safeBusy = L.safe.pending || ops.some((op) => op.safe);
-    const safeLabel = safeBusy ? 'กำลังเปลี่ยน Safe…' : L.safe.active ? 'ออกจาก Safe · กลับ Scene เดิม' : 'Safe · ตัดไปพัก และปิดไมค์ทั้งหมด';
+    const safeLabel = safeBusy ? 'กำลังเปลี่ยน Safe…' : L.safe.restoreFailed?.length ? 'ลองคืนเสียงไมค์อีกครั้ง'
+      : L.safe.active ? 'ออกจาก Safe · กลับ Scene เดิม' : 'Safe · ตัดไปพัก และปิดไมค์ทั้งหมด';
     const safeHtml = `<button class="safe ${L.safe.active ? 'on' : ''}" data-act="safe" ${ready() && !safeBusy && !(L.rehearsal && L.rehearsalRun?.status === 'running') ? '' : 'disabled'}>${icon(IC.shield, 20, 2)}${safeLabel}</button>`;
     paint('secSafe', safeHtml);
     paint('phoneSafe', ui.ptab === 'more' ? '' : safeHtml);
@@ -463,13 +463,14 @@
   function renderSceneMusic() {
     const disabled = offline || S.live.install.running || !!ui.musicBusy;
     const off = disabled ? 'disabled' : '';
-    const shared = '<div class="scene-music-shared"><button class="btn ghost" data-act="sceneMusicPick" data-v="all" ' + off + '>เลือกไฟล์ใช้ทุกฉาก</button>'
+    const shared = '<div class="scene-music-shared"><button class="btn ghost" data-act="sceneMusicPick" data-v="all" ' + off + '>ใช้เพลงเดียว เล่นต่อข้ามฉาก</button>'
       + '<input type="file" id="sceneMusic-all" accept=".mp3,.m4a,.aac,.wav,.ogg,.flac" data-scene-music="all" ' + off + ' hidden>'
-      + (ui.musicBusy === 'all' ? '<span class="muted" role="status">กำลังอัปโหลดเพลง…</span>' : '') + '</div>';
+      + (ui.musicBusy === 'all' ? '<span class="muted" role="status">กำลังอัปโหลดเพลง…</span>'
+        : S.live.sharedMusic ? '<span class="muted">พักเพลงเมื่อไปฉากอื่น แล้วเล่นต่อจากเดิมเมื่อกลับมา</span>' : '') + '</div>';
     paint('sceneMusicSlots', shared + '<ul class="scene-music-list">' + musicSlots.map(([slot, label, mode]) => {
       const song = songFor(slot);
       const filename = ui.musicBusy === slot ? 'กำลังบันทึก…' : song?.name || 'ไม่มีเพลง';
-      return '<li class="scene-music-row"><div><b>' + label + '</b> <span class="muted">' + mode
+      return '<li class="scene-music-row"><div><b>' + label + '</b> <span class="muted">' + (S.live.sharedMusic ? 'เล่นต่อจากเดิม' : mode)
         + '</span><span class="scene-music-name">' + esc(filename) + '</span></div><div class="scene-music-actions">'
         + '<button class="btn ghost" data-act="sceneMusicPick" data-v="' + slot + '" ' + (disabled ? 'disabled' : '') + '>เลือกไฟล์</button>'
         + '<button class="btn ghost" data-act="sceneMusicPreview" data-v="' + slot + '" ' + (disabled || !song ? 'disabled' : '') + '>ฟังตัวอย่าง</button>'
@@ -1099,7 +1100,7 @@
       </div>
       <div class="pane pane-talk">
         ${manualPresentation ? '<span class="small muted">นำเสนอ · จัดเองใน OBS</span>' : `
-        <div class="field"><span>หน้านำเสนอ</span><div class="seg sm two">${[['split', 'แบ่งจอ'], ['full', 'สไลด์เต็มจอ']].map(([m, t]) => `<button class="${(sh.presLayout || 'split') === m ? 'on' : ''}" data-act="presLayout" data-v="${m}">${t}</button>`).join('')}</div></div>
+        <div class="field"><span>หน้านำเสนอ</span><div class="seg sm two">${[['split', 'แบ่งจอ'], ['full', 'สไลด์เต็มจอ']].map(([m, t]) => `<button class="${(sh.presLayout || 'split') === m ? 'on' : ''}" data-act="presLayout" data-v="${m}" ${ready() && !S.live.install.running ? '' : 'disabled'}>${t}</button>`).join('')}</div></div>
         <span class="small muted">สไลด์เต็มจอ: กล้องเป็นวงกลมมุมขวาล่าง · เปลี่ยนตอนที่หน้านำเสนอยังไม่ออกจอจะเนียนที่สุด</span>`}
         ${manualTalk ? '<span class="small muted">สนทนา · จัดเองใน OBS</span>' : `
         <div class="field"><span>จำนวนกรอบในหน้าสนทนา</span><div class="seg sm talk-count">${counts}</div></div>

@@ -138,6 +138,28 @@ test('a rundown that ends on a clip returns from it and gives the mics back', as
   }
 });
 
+test('failed final clip cleanup can be retried without replaying the clip', async () => {
+  const { run, live, operations } = fixture();
+  live.store.show.rundown.steps = [clip('a')];
+  let fail = true;
+  live.booth.returnFrom = async () => {
+    operations.push('return');
+    if (fail) throw new Error('OBS still on the final clip');
+    live.booth.current = null;
+  };
+  await run.start('rehearsal');
+  await settle();
+  live.booth.media = { mediaState: 'OBS_MEDIA_STATE_ENDED', mediaCursor: 10000, mediaDuration: 10000 };
+  await run.tick();
+  assert.equal(run.snapshot().status, 'failed');
+  assert.match(run.snapshot().error, /still on the final clip/);
+  fail = false;
+  await run.control('retry');
+  await settle();
+  assert.equal(run.snapshot().status, 'complete');
+  assert.deepEqual(operations, ['a', 'return', 'return']);
+});
+
 test('failed clips wait for a retry or skip and stopping keeps the current scene', async () => {
   const { run, live, operations } = fixture();
   live.store.show.rundown.steps = [clip('a'), clip('b'), scene('ending', 0)];

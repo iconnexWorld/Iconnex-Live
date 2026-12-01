@@ -24,6 +24,11 @@ export function sceneMusicTracks(music) {
   }));
 }
 
+export function sharedMusicTrack(tracks) {
+  const track = tracks?.waiting;
+  return track?.file && Object.keys(MUSIC_SLOTS).every((slot) => tracks[slot]?.file === track.file) ? track : null;
+}
+
 function matchesAudio(ext, bytes) {
   const start = bytes.toString('ascii', 0, 4);
   const frame = bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0;

@@ -236,6 +236,13 @@ async function handle(req, res) {
     return sendJson(res, 401, { error: 'unauthorized' });
   }
 
+  if (p === '/api/presentation-covered' && req.method === 'POST') {
+    if (!isOverlay) return sendJson(res, 401, { error: 'unauthorized' });
+    live.presentationCovered(url.searchParams.get('id'));
+    res.writeHead(204);
+    return res.end();
+  }
+
   if (!p.startsWith('/api/')) return sendJson(res, 404, { error: 'not found' });
   if (!isPanel) return sendJson(res, 401, { error: 'ต้องสแกน Pairing QR ใหม่' });
   if (shuttingDown && req.method !== 'GET') return sendJson(res, 503, { error: 'กำลังปิดโปรแกรม Iconnex Live' });
@@ -245,6 +252,7 @@ async function handle(req, res) {
     if (p === '/api/shutdown' && req.method === 'POST') {
       if (live.state.install.running) return sendJson(res, 409, { error: 'รอให้ติดตั้ง Scene เสร็จก่อนปิดโปรแกรม' });
       if (live.programChange || live.safeChange) return sendJson(res, 409, { error: 'รอให้เปลี่ยน Scene เสร็จก่อนปิดโปรแกรม' });
+      if (live.deviceChange) return sendJson(res, 409, { error: 'รอให้ตั้งค่าอุปกรณ์หรือฉากเสร็จก่อนปิดโปรแกรม' });
       if (live.booth.busy || live.booth.current) return sendJson(res, 409, { error: 'กลับจากคลิปบูธก่อนปิดโปรแกรม' });
       if (activeUploads) return sendJson(res, 409, { error: 'รอให้อัปโหลดคลิปเสร็จก่อนปิดโปรแกรม' });
       store.saveShow();

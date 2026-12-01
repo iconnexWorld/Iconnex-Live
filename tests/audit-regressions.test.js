@@ -5,6 +5,28 @@ import { Live } from '../server/live.js';
 import { ObsClient } from '../server/obs.js';
 import { COLLECTION, SCENES } from '../server/scenes.js';
 
+test('repair and starting an OBS output exclude each other, and reconnect sync waits for repair', async () => {
+  let finishStart;
+  let finishRepair;
+  const entered = new Promise((resolve) => { finishRepair = resolve; });
+  const live = Object.assign(Object.create(Live.prototype), {
+    state: { installed: true, install: { running: false } }, hub: { changed() {} },
+    obs: { status: { connected: true }, call() { return new Promise((resolve) => { finishStart = resolve; }); } },
+    installer: { install() { return entered; }, syncDevices() { assert.fail('device sync overlapped scene repair'); } },
+    installContext() { return {}; }, async refreshAll() {}
+  });
+  const start = live.outputAction({ type: 'stream', on: true });
+  await assert.rejects(live.install(), /ทำงานปัจจุบัน/);
+  finishStart();
+  await start;
+
+  const repair = live.install();
+  await assert.rejects(live.outputAction({ type: 'record', on: true }), /ติดตั้ง Scene/);
+  assert.equal(await live.applyDevices(), false);
+  finishRepair();
+  await repair;
+});
+
 test('an OBS endpoint change immediately rejects requests from the old connection', async (t) => {
   const sockets = [];
   t.mock.method(globalThis, 'WebSocket', function (url) {

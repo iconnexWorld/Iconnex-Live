@@ -1,6 +1,7 @@
 // Cameras, mics, screens and guests: saved lists, Talk boxes and mic processing,
 // kept in step with OBS. Base class of Live (live.js), between LiveSync and Live.
-import { FX, COMP_PRESETS } from './installer.js';
+import { randomUUID } from 'node:crypto';
+import { VIDEO_RESTORE_FAILED, FX, COMP_PRESETS } from './installer.js';
 import { DEVICE_KINDS, CAMERA_RES, TALK_MAX, newDevice, resolveLayout } from './devices.js';
 import { LiveSync } from './live-sync.js';
 
@@ -9,7 +10,7 @@ export class LiveDevices extends LiveSync {
     return resolveLayout(this.store.show, this.store.station);
   }
 
-  /** One OBS device change at a time; scene switches and installs never interleave with it. */
+  /** Serialize device and layout changes. */
   queueDevices(work) {
     const run = (this.deviceChange || Promise.resolve()).catch(() => {}).then(work);
     this.deviceChange = run;
@@ -18,10 +19,149 @@ export class LiveDevices extends LiveSync {
 
   /** Make OBS match the saved device lists (no-op until the scenes are installed). */
   async applyDevices() {
-    if (!this.state.installed || !this.obs.status.connected) return;
-    const { station, show } = this.store;
-    await this.queueDevices(() => this.installer.syncDevices({ devices: station.devices, guests: show.guests, layout: this.layout() }));
-    await this.refreshAudio();
+    if (!this.canSyncDevices()) return false;
+    const synced = await this.queueDevices(async () => {
+      if (!this.canSyncDevices()) return false;
+      await this.syncDeviceLists(this.store.station, this.store.show);
+      return true;
+    });
+    if (synced) await this.refreshAudio();
+    return synced;
+  }
+
+  canSyncDevices() {
+    return this.state.installed && this.obs.status.connected && !this.state.install?.running;
+  }
+
+  syncDeviceLists(station, show) {
+    return this.installer.syncDevices({ devices: station.devices, guests: show.guests, layout: resolveLayout(show, station) });
+  }
+
+  queueVideoLayout(work) {
+    return this.queueDevices(async () => {
+      if (this.state.install?.running) throw new Error('รอให้ติดตั้ง Scene เสร็จก่อน');
+      if (!this.state.installed) throw new Error('เชื่อมต่อ OBS และเปิดฉาก Iconnex Live ก่อนเปลี่ยนกล้องหรือรูปแบบฉาก');
+      return work();
+    });
+  }
+
+  selectVideoInput(kind, id) {
+    return this.queueVideoLayout(async () => {
+      const { show, station } = this.store;
+      const camera = kind === 'camera';
+      const label = camera ? 'กล้อง' : 'จอแชร์';
+      const key = camera ? 'activeCamera' : 'activeScreen';
+      const pending = camera ? 'cameraNeedsRestore' : 'screenNeedsRestore';
+      const sources = station.devices[camera ? 'cameras' : 'screens'];
+      const chosen = sources.find((item) => item.id === id);
+      if (!chosen) throw new Error(`ไม่พบ${label}นี้`);
+      const previous = show[key];
+      const previousSource = this.layout()[kind];
+      const apply = (name) => camera ? this.installer.showCamera(sources, name) : this.installer.showScreen(sources, name);
+      try { await apply(chosen.obs); }
+      catch (error) {
+        if (error.code === VIDEO_RESTORE_FAILED) {
+          this[pending] = true;
+          if (camera) this.state.cameraOnAir = {};
+          this.hub.changed();
+        }
+        throw error;
+      }
+      show[key] = id;
+      try { if (previous !== id) this.showSaved(); }
+      catch (error) {
+        show[key] = previous;
+        if (previousSource) {
+          try { await apply(previousSource.obs); }
+          catch {
+            this[pending] = true;
+            if (camera) this.state.cameraOnAir = {};
+            this.hub.changed();
+            throw new Error(`บันทึก${label}ไม่สำเร็จ และ OBS ยังไม่ยืนยันการคืน${label}เดิม`, { cause: error });
+          }
+        }
+        throw error;
+      }
+      this[pending] = false;
+      this.hub.changed();
+    });
+  }
+
+  changePresentation(mode) {
+    if (mode !== 'split' && mode !== 'full') throw new Error('รูปแบบหน้านำเสนอไม่ถูกต้อง');
+    return this.queueVideoLayout(async () => {
+      const { show, station } = this.store;
+      const previous = show.presLayout;
+      const layout = this.layout();
+      const apply = (next) => this.installer.applyPresLayout(next, station.devices);
+      let started = false;
+      try {
+        if (layout.pres !== mode && mode === 'split') await this.coverPresentation();
+        started = true;
+        await apply({ ...layout, pres: mode });
+        show.presLayout = mode;
+        if (previous !== mode) this.store.saveShow();
+        this.presentationNeedsRestore = false;
+      } catch (error) {
+        show.presLayout = previous;
+        if (!started) throw error;
+        try { await apply(layout); }
+        catch {
+          this.presentationNeedsRestore = true;
+          throw new Error(`${error.message} · OBS ยังไม่ยืนยันการคืนรูปแบบเดิม`, { cause: error });
+        }
+        this.presentationNeedsRestore = false;
+        throw error;
+      } finally {
+        this.presentationCover = null;
+        this.hub.changed();
+      }
+    });
+  }
+
+  async coverPresentation() {
+    if (this.state.program !== 'presentation' || this.isManualScene('presentation')) return;
+    const id = randomUUID();
+    let timer;
+    try {
+      await new Promise((acknowledge, reject) => {
+        this.presentationCover = { id, acknowledge };
+        timer = setTimeout(() => reject(new Error('กราฟิก Presentation ยังไม่พร้อม · ตรวจ Browser Source แล้วลองใหม่')), 1200);
+        this.hub.changed();
+      });
+    } finally { clearTimeout(timer); }
+  }
+
+  presentationCovered(id) {
+    if (this.presentationCover && this.presentationCover.id === id) this.presentationCover.acknowledge();
+  }
+
+  restoreVideoLayout() {
+    if ((!this.cameraNeedsRestore && !this.screenNeedsRestore && !this.presentationNeedsRestore) || !this.canSyncDevices()
+      || this.deviceChange || Date.now() < (this.retryVideoAt || 0)) return;
+    this.retryVideoAt = Date.now() + 3000;
+    return this.queueDevices(async () => {
+      if (!this.canSyncDevices()) return;
+      const { devices } = this.store.station;
+      const layout = this.layout();
+      const operations = {
+        cameraNeedsRestore: () => layout.camera && this.installer.showCamera(devices.cameras, layout.camera.obs),
+        screenNeedsRestore: () => layout.screen && this.installer.showScreen(devices.screens, layout.screen.obs),
+        presentationNeedsRestore: async () => {
+          if (layout.pres === 'split') await this.coverPresentation();
+          await this.installer.applyPresLayout(layout, devices);
+        }
+      };
+      for (const [pending, work] of Object.entries(operations)) {
+        if (!this[pending]) continue;
+        try {
+          await work();
+          this[pending] = false;
+        } catch (error) { console.warn('[obs] restore video', error.message); }
+        finally { this.presentationCover = null; }
+      }
+      this.hub.changed();
+    });
   }
 
   deviceList(kind) {
@@ -63,16 +203,36 @@ export class LiveDevices extends LiveSync {
   }
 
   async deviceAdd(a) {
-    const { k, list } = this.deviceList(a.kind);
-    if (list.length >= k.max) throw new Error(`เพิ่ม${k.label}ได้สูงสุด ${k.max} ${k.label === 'แขก' ? 'คน' : 'ตัว'}`);
-    const fields = this.deviceFields(a.kind, a);
-    if (a.kind === 'mic' && !fields.device) fields.device = 'default';
-    const dev = newDevice(a.kind, list, fields);
-    list.push(dev);
-    try { this.saveDevices(a.kind); }
-    catch (error) { list.pop(); throw error; }
-    await this.applyDevices();
-    return { id: dev.id };
+    return this.queueDevices(async () => {
+      const { k, owner, list } = this.deviceList(a.kind);
+      if (list.length >= k.max) throw new Error(`เพิ่ม${k.label}ได้สูงสุด ${k.max} ${k.label === 'แขก' ? 'คน' : 'ตัว'}`);
+      const fields = this.deviceFields(a.kind, a);
+      if (a.kind === 'mic' && !fields.device) fields.device = 'default';
+      const dev = newDevice(a.kind, list, fields);
+      const { station, show } = this.store;
+      const next = { [k.list]: [...list, dev] };
+      const syncing = this.canSyncDevices();
+      try {
+        if (syncing) await this.syncDeviceLists(
+          k.home === 'show' ? station : { ...station, devices: { ...station.devices, ...next } },
+          k.home === 'show' ? { ...show, ...next } : show
+        );
+        owner[k.list].push(dev);
+        this.saveDevices(a.kind);
+      } catch (error) {
+        owner[k.list] = owner[k.list].filter(({ id }) => id !== dev.id);
+        if (syncing) {
+          if (this.canSyncDevices()) await this.syncDeviceLists(station, show).catch((failure) => {
+            this.devicesSynced = false;
+            console.warn('[obs] add device rollback', failure.message);
+          });
+          else this.devicesSynced = false;
+        }
+        throw error;
+      }
+      if (syncing) await this.refreshAudio().catch(() => {});
+      return { id: dev.id };
+    });
   }
 
   async deviceUpdate(a) {

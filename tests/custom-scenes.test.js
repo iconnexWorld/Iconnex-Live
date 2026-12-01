@@ -328,3 +328,64 @@ test('Preview keeps Safe muted, stale TAKE is refused, and only confirmed Progra
   assert.deepEqual(writes, ['take', 'restore']);
   assert.equal(live.state.safe.active, false);
 });
+
+test('a scene already switching cannot reopen microphones muted by a newer Safe request', async () => {
+  let program = sceneById('main').obs;
+  let finishSwitch, firstCut, muted;
+  const pending = new Promise((resolve) => { finishSwitch = resolve; });
+  const entered = new Promise((resolve) => { firstCut = resolve; });
+  const micMuted = new Promise((resolve) => { muted = resolve; });
+  const writes = [];
+  const live = Object.assign(Object.create(Live.prototype), {
+    store: { show: {} }, state: { program: 'main', programName: program, audio: [{ name: 'mic', microphone: true, muted: false }], safe: { active: false } },
+    hub: { changed() {} }, async withTransition(go) { return go(); }, obs: { async call(type, args) {
+      if (type === 'GetCurrentProgramScene') return { currentProgramSceneName: program };
+      if (type === 'GetInputMute') return { inputMuted: writes.at(-1) };
+      if (type === 'SetInputMute') { writes.push(args.inputMuted); muted(); return {}; }
+      assert.equal(type, 'SetCurrentProgramScene');
+      if (args.sceneName === sceneById('talk').obs) { firstCut(); await pending; }
+      program = args.sceneName;
+      return {};
+    } }
+  });
+  const switchScene = live.action({ type: 'scene', id: 'talk' });
+  await entered;
+  const safe = live.action({ type: 'safe', on: true });
+  await micMuted;
+  finishSwitch();
+  await Promise.all([switchScene, safe]);
+  assert.deepEqual(writes, [true]);
+  assert.equal(program, sceneById('brb').obs);
+  assert.equal(live.state.safe.active, true);
+});
+
+test('a mic deleted from OBS during Safe does not block leaving Safe', async () => {
+  const live = Object.assign(Object.create(Live.prototype), {
+    state: { safe: { active: true, prevScene: 'main', prevMutes: { gone: false, b: true } } },
+    hub: { changed() {} }, obs: { async call(type, { inputName }) {
+      if (inputName === 'gone') throw Object.assign(new Error('SetInputMute: No source was found'), { code: 600 });
+    } }
+  });
+  await live.leaveSafeAudio();
+  assert.equal(live.state.safe.active, false);
+});
+
+test('failed Safe exit keeps only the outstanding microphone changes and retries them in place', async () => {
+  const calls = [];
+  let fail = true;
+  const live = Object.assign(Object.create(Live.prototype), {
+    state: { safe: { active: true, prevScene: 'main', prevMutes: { a: false, b: true } } },
+    hub: { changed() {} }, obs: { async call(type, { inputName, inputMuted }) {
+      assert.equal(type, 'SetInputMute');
+      calls.push([inputName, inputMuted]);
+      if (inputName === 'a' && fail) throw new Error('disconnected');
+    } }
+  });
+  await assert.rejects(live.leaveSafeAudio(), /คืนสถานะไมค์/);
+  assert.deepEqual(live.state.safe.prevMutes, { a: false });
+  assert.deepEqual(live.state.safe.restoreFailed, ['a']);
+  fail = false;
+  await live.exitSafe();
+  assert.deepEqual(calls, [['a', false], ['b', true], ['a', false]]);
+  assert.equal(live.state.safe.active, false);
+});

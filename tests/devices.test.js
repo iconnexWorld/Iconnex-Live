@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import zlib from 'node:zlib';
 import { migrateStation, migrateShow, resolveLayout, newDevice, MANAGED_INPUT, speakingNow, SPEAK_HOLD, SPEAK_DB } from '../server/devices.js';
 import { pngHasPicture } from '../server/png.js';
-import { talkFrames } from '../server/scenes.js';
+import { CANVAS, PRESENTATION, PRES_CAM_SCENE, PRES_FULL, inner, sceneById, talkFrames } from '../server/scenes.js';
+import { Installer } from '../server/installer.js';
 import { Live } from '../server/live.js';
 
 test('v1 station and show migrate to lists without renaming anything in OBS', () => {
@@ -93,24 +94,28 @@ test('camera probe tells a transparent frame from a picture', () => {
 });
 
 test('full-screen Presentation masks the camera before moving it, and unmasks last going back', async () => {
-  const { Installer } = await import('../server/installer.js');
-  const { PRES_CAM_SCENE, PRES_FULL } = await import('../server/scenes.js');
   const calls = [];
+  let failMask = false;
+  let mask = false;
   const obs = { async call(type, data) {
     calls.push([type, data]);
     if (type === 'GetSceneItemList') {
-      const items = data.sceneName === PRES_CAM_SCENE ? [{ sourceName: 'IX Camera a', sceneItemId: 1 }] : [{ sourceName: 'IX Screen b', sceneItemId: 2 }];
+      const items = data.sceneName === PRES_CAM_SCENE ? [{ sourceName: 'IX Camera a', sceneItemId: 1 }] : [
+        { sourceName: 'IX Screen b', sceneItemId: 2 }, { sourceName: PRES_CAM_SCENE, sceneItemId: 3, sceneItemEnabled: true }
+      ];
       return { sceneItems: items };
     }
-    if (type === 'GetSceneItemTransform') return { sceneItemTransform: { sourceWidth: 1920, sourceHeight: 1080 } };
+    if (type === 'SetSourceFilterEnabled' && failMask) throw new Error('OBS mask missing');
+    if (type === 'GetSourceFilterList') return { filters: mask == null ? [] : [{ filterName: 'IX Circle Mask', filterEnabled: mask }] };
+    if (type === 'SetSourceFilterEnabled') mask = data.filterEnabled;
+    if (type === 'GetSceneItemTransform') return { sceneItemTransform: { sourceWidth: 0, sourceHeight: 0, cropToBounds: false } };
     return {};
   } };
   const devices = { cameras: [{ obs: 'IX Camera a' }], screens: [{ obs: 'IX Screen b' }] };
   const installer = new Installer(obs);
   await installer.applyPresLayout({ pres: 'full' }, devices);
-  const kinds = calls.map(([t]) => t);
-  assert.equal(kinds[0], 'SetSourceFilterEnabled');
-  assert.equal(calls[0][1].filterEnabled, true);
+  assert.equal(calls.find(([t]) => t.startsWith('Set'))[0], 'SetSourceFilterEnabled');
+  assert.equal(calls.find(([t]) => t === 'SetSourceFilterEnabled')[1].filterEnabled, true);
   const placed = calls.filter(([t]) => t === 'SetSceneItemTransform').map(([, d]) => [d.sceneItemId, d.sceneItemTransform.boundsWidth, d.sceneItemTransform.boundsHeight]);
   assert.deepEqual(placed, [[1, PRES_FULL.camera.w, PRES_FULL.camera.h], [2, 1920, 1080]]);
 
@@ -118,12 +123,27 @@ test('full-screen Presentation masks the camera before moving it, and unmasks la
   await installer.applyPresLayout({ pres: 'split' }, devices);
   assert.equal(calls.at(-1)[0], 'SetSourceFilterEnabled');
   assert.equal(calls.at(-1)[1].filterEnabled, false);
+  const camera = calls.find(([type, data]) => type === 'SetSceneItemTransform' && data.sceneItemId === 1)[1].sceneItemTransform;
+  assert.ok(camera.cropLeft + camera.cropRight < 1024, 'crop must leave a picture when the camera starts at 1024×576');
+  assert.deepEqual([camera.cropLeft, camera.cropRight, camera.cropTop, camera.cropBottom], [0, 0, 0, 0]);
+  assert.equal(camera.boundsType, 'OBS_BOUNDS_SCALE_OUTER');
+  assert.equal(camera.cropToBounds, true);
+  assert.equal(camera.boundsAlignment, 0);
   assert.equal(resolveLayout({ presLayout: 'full' }, { devices: { cameras: [], screens: [] } }).pres, 'full');
   assert.equal(resolveLayout({ presLayout: 'nonsense' }, { devices: { cameras: [], screens: [] } }).pres, 'split');
+
+  calls.length = 0;
+  failMask = true;
+  await assert.rejects(installer.applyPresLayout({ pres: 'full' }, devices), /mask missing/);
+  assert.equal(calls.some(([type]) => type === 'SetSceneItemTransform'), false);
+  calls.length = 0;
+  mask = null;
+  await installer.applyPresLayout({ pres: 'split' }, devices);
+  assert.equal(calls.some(([type]) => type === 'SetSourceFilterEnabled'), false);
+  await assert.rejects(installer.applyPresLayout({ pres: 'full' }, devices), /ขาด Mask/);
 });
 
 test('a camera resolution the device does not list counts as unsupported', async () => {
-  const { Installer } = await import('../server/installer.js');
   const obs = { async call(type) {
     if (type === 'GetInputSettings') return { inputSettings: { video_device_id: 'sony' } };
     if (type === 'GetInputPropertiesListPropertyItems') return { propertyItems: [{ itemValue: '1024x576' }] };
@@ -131,8 +151,231 @@ test('a camera resolution the device does not list counts as unsupported', async
   } };
   const installer = new Installer(obs);
   assert.equal(await installer.hasResolution('IX Camera a', { video_device_id: 'sony', resolution: '1920x1080' }), false);
+  assert.equal(await installer.hasResolution('IX Camera a', { resolution: '1920x1080' }), false);
   assert.equal(await installer.hasResolution('IX Camera a', { video_device_id: 'sony', resolution: '1024x576' }), true);
   assert.equal(await installer.hasResolution('IX Camera a', { video_device_id: 'other', resolution: '1920x1080' }), true);
+});
+
+test('camera selection preserves the previous cameras and saved choice until OBS accepts the change', async () => {
+  const cameras = [{ id: 'old', obs: 'IX Camera old', device: 'old' }, { id: 'new', obs: 'IX Camera new', device: 'new' }];
+  const main = sceneById('main').obs;
+  const items = new Map([main, PRES_CAM_SCENE].map((scene) => [scene, cameras.map(({ obs }, i) => ({
+    sourceName: obs, sceneItemId: i + 1, sceneItemEnabled: i === 0
+  }))]));
+  const missing = items.get(PRES_CAM_SCENE).pop();
+  let failure;
+  let writes = 0;
+  const obs = { status: { connected: true }, async call(type, data) {
+    const sceneItems = items.get(data.sceneName);
+    if (type === 'GetSceneItemList') return { sceneItems: sceneItems.map((item) => ({ ...item, sceneItemTransform: {
+      positionX: 0, positionY: 0, boundsWidth: 1920, boundsHeight: 1080, rotation: 0, alignment: 5, boundsAlignment: 0,
+      boundsType: 'OBS_BOUNDS_SCALE_INNER', cropLeft: 0, cropRight: 0, cropTop: 0, cropBottom: 0
+    } })) };
+    if (type === 'GetSourceScreenshot') return { imageData: `data:image/png;base64,${png(16, 9, [0, 0, 0, 255]).toString('base64')}` };
+    const item = sceneItems.find((item) => item.sceneItemId === data.sceneItemId);
+    if (type === 'GetSceneItemEnabled') return { sceneItemEnabled: item.sceneItemEnabled };
+    assert.equal(type, 'SetSceneItemEnabled');
+    writes++;
+    if (failure === 'restore' && data.sceneName === main && item.sceneItemId === 1 && data.sceneItemEnabled) throw new Error('old camera unavailable');
+    item.sceneItemEnabled = data.sceneItemEnabled;
+    if (failure && data.sceneName === PRES_CAM_SCENE && item.sceneItemId === 1 && !data.sceneItemEnabled) throw new Error('lost OBS acknowledgement');
+    return {};
+  } };
+  const saved = [];
+  const store = { station: { devices: { cameras, screens: [] } }, show: { activeCamera: 'old' }, saveShow() { saved.push(this.show.activeCamera); } };
+  const live = Object.assign(Object.create(Live.prototype), { store, state: { installed: true, program: 'main', cameraConfigured: [], cameraFrames: {}, down: [] },
+    events: { scene: 0 }, obs, hub: { changed() {} }, installer: new Installer(obs) });
+
+  await assert.rejects(live.action({ type: 'camera', id: 'new' }), /ไม่พบกล้อง/);
+  assert.equal(writes, 0);
+  assert.equal(store.show.activeCamera, 'old');
+  items.get(PRES_CAM_SCENE).push(missing);
+  failure = 'switch';
+  await assert.rejects(live.action({ type: 'camera', id: 'new' }), /lost OBS/);
+  for (const sceneItems of items.values()) assert.deepEqual(sceneItems.map((item) => item.sceneItemEnabled), [true, false]);
+  assert.deepEqual(saved, []);
+
+  failure = 'restore';
+  await assert.rejects(live.action({ type: 'camera', id: 'new' }), /คืนกล้องเดิม/);
+  assert.deepEqual(items.get(main).map((item) => item.sceneItemEnabled), [false, true]);
+  assert.equal(live.cameraNeedsRestore, true);
+  await live.probeCameras();
+  assert.deepEqual(live.state.cameraOnAir, { main: 'new' });
+  assert.deepEqual(live.state.cameraFrames, {});
+  failure = false;
+  await live.restoreVideoLayout();
+  for (const sceneItems of items.values()) assert.deepEqual(sceneItems.map((item) => item.sceneItemEnabled), [true, false]);
+  assert.equal(live.cameraNeedsRestore, false);
+  await live.action({ type: 'camera', id: 'new' });
+  for (const sceneItems of items.values()) assert.deepEqual(sceneItems.map((item) => item.sceneItemEnabled), [false, true]);
+  assert.deepEqual(saved, ['new']);
+});
+
+test('failed Presentation mode changes keep the saved mode and allow the same request to retry', async () => {
+  const observed = [];
+  const saved = [];
+  const store = { station: { devices: { cameras: [], screens: [] } }, show: { presLayout: 'split' }, saveShow() { saved.push(this.show.presLayout); } };
+  const live = Object.assign(Object.create(Live.prototype), {
+    store, state: { installed: false, install: { running: false } }, hub: { changed() {} }, installer: { async applyPresLayout(layout) {
+      observed.push([layout.pres, store.show.presLayout]);
+      if (observed.length === 1) throw new Error('OBS could not place camera');
+    } }
+  });
+  const action = { type: 'presLayout', mode: 'full' };
+  await assert.rejects(live.action(action), /เชื่อมต่อ OBS/);
+  assert.equal(store.show.presLayout, 'split');
+  live.state.installed = true;
+  live.state.install.running = true;
+  await assert.rejects(live.action(action), /ติดตั้ง Scene/);
+  await assert.rejects(live.action({ type: 'camera', id: 'other' }), /ติดตั้ง Scene/);
+  live.state.install.running = false;
+  await assert.rejects(live.queueDevices(() => live.install()), /ทำงานปัจจุบัน/);
+  assert.deepEqual(observed, []);
+  await assert.rejects(live.action(action), /could not place/);
+  assert.equal(store.show.presLayout, 'split');
+  assert.deepEqual(saved, []);
+  await live.action(action);
+  assert.deepEqual(observed, [['full', 'split'], ['split', 'split'], ['full', 'split']]);
+  assert.deepEqual(saved, ['full']);
+});
+
+test('Presentation restores the saved mode on reconnect after an interrupted change', async () => {
+  const store = { station: { devices: { cameras: [], screens: [] } }, show: { presLayout: 'split' }, saveShow() { assert.fail('failed layout should not be saved'); } };
+  let mode = 'split';
+  let connected = true;
+  const live = Object.assign(Object.create(Live.prototype), {
+    store, state: { installed: true }, obs: { status: { connected: true } }, hub: { changed() {} }, installer: { async applyPresLayout(layout) {
+      if (!connected) throw new Error('disconnected');
+      mode = layout.pres;
+      if (mode === 'full') { connected = false; throw new Error('disconnected'); }
+    } }
+  });
+  await assert.rejects(live.action({ type: 'presLayout', mode: 'full' }), /คืนรูปแบบเดิม/);
+  assert.equal(mode, 'full');
+  assert.equal(store.show.presLayout, 'split');
+  connected = true;
+  live.state.installed = false;
+  await live.restoreVideoLayout();
+  assert.equal(live.presentationNeedsRestore, true);
+  live.state.installed = true;
+  await live.restoreVideoLayout();
+  assert.equal(mode, 'split');
+  assert.equal(live.presentationNeedsRestore, false);
+});
+
+test('live Presentation waits for the correct overlay frame before shrinking', async () => {
+  const store = { station: { devices: { cameras: [], screens: [] } }, show: { presLayout: 'full' }, saveShow() {} };
+  const applied = [];
+  const live = Object.assign(Object.create(Live.prototype), {
+    store, state: { installed: true, program: 'presentation' }, hub: { changed() {} }, installer: { async applyPresLayout({ pres }) { applied.push(pres); } }
+  });
+  const change = live.action({ type: 'presLayout', mode: 'split' });
+  await new Promise((resolve) => setImmediate(resolve));
+  live.presentationCovered('stale');
+  assert.equal(store.show.presLayout, 'full');
+  assert.deepEqual(applied, []);
+  live.presentationCovered(live.presentationCover.id);
+  await change;
+  assert.deepEqual(applied, ['split']);
+  assert.equal(store.show.presLayout, 'split');
+});
+
+test('selecting a missing screen keeps the old share visible and saved', async () => {
+  const screens = [{ id: 'old', obs: 'IX Screen old' }, { id: 'new', obs: 'IX Screen new' }];
+  const store = { station: { devices: { screens, cameras: [] } }, show: { activeScreen: 'old' }, saveShow() { assert.fail('should not save'); } };
+  const obs = { async call(type) {
+    assert.equal(type, 'GetSceneItemList');
+    return { sceneItems: [{ sourceName: screens[0].obs, sceneItemEnabled: true }] };
+  } };
+  const live = Object.assign(Object.create(Live.prototype), { store, state: { installed: true }, installer: new Installer(obs) });
+  await assert.rejects(live.action({ type: 'screen', id: 'new' }), /ไม่พบจอแชร์/);
+  assert.equal(store.show.activeScreen, 'old');
+});
+
+test('adding an input that OBS refuses leaves no saved entry when retried', async () => {
+  const store = { station: { devices: { cameras: [], screens: [] } }, show: {}, saveStation() { assert.fail('should not save'); } };
+  const live = Object.assign(Object.create(Live.prototype), {
+    store, state: { installed: true }, obs: { status: { connected: true } }, installer: { async syncDevices({ devices }) {
+      if (devices.cameras.length) throw new Error('OBS rejected the input');
+    } }
+  });
+  const action = { type: 'deviceAdd', kind: 'camera', name: 'Camera' };
+  await assert.rejects(live.action(action), /rejected the input/);
+  await assert.rejects(live.action(action), /rejected the input/);
+  assert.deepEqual(store.station.devices.cameras, []);
+});
+
+test('a camera selected in OBS reports a bad Presentation frame separately from signal loss', async () => {
+  const camera = { id: 'camera', name: 'กล้อง A', obs: 'IX Camera a', device: '' };
+  const transform = (rect, sourceWidth, sourceHeight) => ({
+    positionX: rect.x, positionY: rect.y, boundsWidth: rect.w, boundsHeight: rect.h, boundsAlignment: 0, alignment: 5, rotation: 0,
+    boundsType: 'OBS_BOUNDS_SCALE_INNER', cropLeft: 0, cropRight: 0, cropTop: 0, cropBottom: 0, sourceWidth, sourceHeight
+  });
+  const nested = { sourceName: PRES_CAM_SCENE, sceneItemId: 2, sceneItemEnabled: true, sceneItemTransform: transform({ x: 0, y: 0, ...CANVAS }, 1920, 1080) };
+  const item = { sourceName: camera.obs, sceneItemEnabled: true, sceneItemTransform: {
+    ...transform(inner(PRESENTATION.camera), 1024, 576), cropLeft: 531, cropRight: 531
+  } };
+  let picture = png(16, 9, [0, 0, 0, 255]);
+  let frameOffline = false;
+  let filters = [{ filterName: 'IX Circle Mask', filterEnabled: false }];
+  const obs = { status: { connected: true }, async call(type, args) {
+    if (type === 'GetInputSettings') return { inputKind: 'dshow_input', inputSettings: { video_device_id: 'linked in OBS' } };
+    if (type === 'GetSourceScreenshot') return { imageData: `data:image/png;base64,${picture.toString('base64')}` };
+    if (type === 'GetSceneItemList') {
+      if (frameOffline) throw new Error('frame request timed out');
+      return { sceneItems: [args.sceneName === PRES_CAM_SCENE ? item : nested] };
+    }
+    if (type === 'GetSourceFilterList') return { filters };
+    if (type === 'GetSceneList') return { scenes: [{ sceneName: PRES_CAM_SCENE }] };
+    if (type === 'SetSceneItemTransform') {
+      assert.equal(args.sceneItemId, nested.sceneItemId);
+      Object.assign(nested.sceneItemTransform, args.sceneItemTransform);
+      return {};
+    }
+    if (type === 'GetStreamServiceSettings' || type === 'GetRecordDirectory') return {};
+    assert.fail(type);
+  } };
+  const state = { installed: true, program: 'starting', down: [], cameraConfigured: [], cameraFrames: {}, audio: [] };
+  const store = { show: {}, station: { devices: { cameras: [camera], screens: [], mics: [] } } };
+  const live = Object.assign(Object.create(Live.prototype), { store, state, obs, events: { scene: 0 }, hub: { changed() {} }, installer: new Installer(obs) });
+  const cameraCheck = (await live.preflight()).find((check) => check.label === 'กล้อง A พร้อม');
+  assert.equal(cameraCheck.status, 'warn');
+  assert.match(cameraCheck.note, /ยังไม่ได้ตรวจภาพ/);
+
+  state.program = 'presentation';
+  await live.probeCameras();
+  assert.deepEqual(state.cameraConfigured, ['camera']);
+  assert.deepEqual(state.cameraFrames, { presentation: ['camera'] });
+  assert.deepEqual(state.down, []);
+
+  picture = png(16, 9, [0, 0, 0, 0]);
+  await live.probeCameras();
+  assert.deepEqual(state.down, ['camera']);
+  assert.deepEqual(state.cameraFrames, {});
+
+  picture = png(16, 9, [0, 0, 0, 255]);
+  Object.assign(item.sceneItemTransform, { boundsType: 'OBS_BOUNDS_SCALE_OUTER', cropToBounds: true, cropLeft: 0, cropRight: 0 });
+  await live.probeCameras();
+  assert.deepEqual(state.down, []);
+  assert.deepEqual(state.cameraFrames, {});
+
+  nested.sceneItemTransform.cropRight = 1000;
+  await live.probeCameras();
+  assert.deepEqual(state.cameraFrames, { presentation: ['camera'] });
+  nested.sceneItemTransform.positionX = 80;
+  await live.installer.ensurePresCamScene([camera]);
+  await live.probeCameras();
+  assert.equal(nested.sceneItemTransform.cropRight, 0);
+  assert.equal(nested.sceneItemTransform.positionX, 0);
+  assert.deepEqual(state.cameraFrames, {});
+
+  filters = [];
+  await live.probeCameras();
+  assert.deepEqual(state.cameraFrames, {});
+  frameOffline = true;
+  const frameCheck = (await live.preflight()).find((check) => check.label === 'กล้อง A พร้อม');
+  assert.equal(frameCheck.status, 'warn');
+  assert.match(frameCheck.note, /ยังไม่ยืนยันกรอบฉาก/);
 });
 
 test('speakingNow: linked, unmuted mic above the gate speaks, and holds through short pauses', () => {

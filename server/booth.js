@@ -78,7 +78,8 @@ export class BoothPlayback {
   async restoreMics() {
     const saved = this.takeMutes();
     const failed = await Promise.all([...saved].map(([inputName, inputMuted]) =>
-      this.call('SetInputMute', { inputName, inputMuted }).then(() => null, () => inputName)
+      // 600 = ResourceNotFound: the mic is gone from OBS, nothing to restore.
+      this.call('SetInputMute', { inputName, inputMuted }).then(() => null, (error) => error?.code === 600 ? null : inputName)
     ));
     if (failed.some(Boolean)) {
       for (const input of failed.filter(Boolean)) this.mutes.set(input, saved.get(input));

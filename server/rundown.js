@@ -113,6 +113,7 @@ export class Rundown {
     run.remainingMs = null;
     run.error = '';
     run.clip = null;
+    run.finishing = false;
     if (run.index + 1 === run.steps.length) run.status = 'complete';
     else run.index++;
   }
@@ -142,18 +143,24 @@ export class Rundown {
         }
         if (this.valid(run)) run.status = 'running';
       } else if (command === 'skip' && (run.entered || run.status !== 'running')) {
-        const outgoing = run.clip;
-        this.advance(run);
+        const current = this.live.booth.current;
+        const outgoing = run.clip ?? (current?.mode === 'script' ? current : null);
+        if (outgoing && run.index + 1 === run.steps.length) {
+          run.clip = outgoing;
+          run.finishing = true;
+        }
+        else this.advance(run);
         if (run.status !== 'complete') run.status = 'running';
-        else await this.leaveFinalClip(outgoing);
       } else if (run.status === 'failed' && command === 'retry') {
         const pending = run.prefetch;
         run.prefetch = null;
         await pending?.done;
         if (!this.valid(run)) return;
         this.restoreCountdown(run);
-        run.entered = false;
-        run.clip = null;
+        if (!run.finishing) {
+          run.entered = false;
+          run.clip = null;
+        }
         run.error = '';
         run.status = 'running';
       } else {
@@ -167,8 +174,16 @@ export class Rundown {
   }
 
   /** A rundown that ends on a clip would leave its last frame on air with the mics muted: go back like a played clip does. */
-  async leaveFinalClip(outgoing) {
-    if (outgoing && this.live.booth.current === outgoing) await this.live.booth.returnFrom(outgoing);
+  async finishClip(run) {
+    run.finishing = true;
+    const { booth } = this.live;
+    if (booth.current === run.clip) await booth.returnFrom(run.clip);
+    else if (!booth.current) {
+      await booth.cleanup;
+      if (booth.mutes.size) await booth.restoreMics();
+    }
+    if (booth.mutes.size) throw new Error('คืนเสียงไมค์จากคลิปสุดท้ายไม่ได้ · ลองอีกครั้ง');
+    if (this.valid(run)) this.advance(run);
   }
 
   async mediaCommand(run, name) {
@@ -247,8 +262,8 @@ export class Rundown {
       const outgoing = run.clip;
       if (reachedOut && !ended) await this.mediaCommand(run, 'PAUSE');
       if (!this.valid(run)) return;
+      if (run.index + 1 === run.steps.length) return this.finishClip(run);
       this.advance(run);
-      if (run.status === 'complete') return this.leaveFinalClip(outgoing);
       if (run.status === 'running' && run.steps[run.index].type === 'clip' && run.prefetch) {
         try {
           await this.enter(run, run.steps[run.index]);
@@ -279,7 +294,8 @@ export class Rundown {
     this.busy = true;
     try {
       const step = run.steps[run.index];
-      if (!run.entered) await this.enter(run, step);
+      if (run.finishing) await this.finishClip(run);
+      else if (!run.entered) await this.enter(run, step);
       else if (run.clip) {
         if (this.live.booth.current !== run.clip) return this.stop('เปลี่ยนฉากจาก OBS · คืนการควบคุมแล้ว');
         await this.checkClip(run);

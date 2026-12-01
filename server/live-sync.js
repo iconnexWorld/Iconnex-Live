@@ -1,7 +1,7 @@
 // OBS → state: reads scenes, outputs and audio from OBS and mirrors OBS events
 // into Live.state. Base class of Live (live.js); methods use Live's fields.
-import { BOOTH_DECKS, BOOTH_OVERLAY, COLLECTION, PRES_CAM_SCENE, SCENES, SRC, MUSIC_SLOTS, sceneById, sceneByObsName } from './scenes.js';
-import { FX } from './installer.js';
+import { BOOTH_DECKS, BOOTH_OVERLAY, COLLECTION, FULL_FRAME, PRESENTATION, PRES_CAM_SCENE, PRES_FULL, SCENES, SRC, MUSIC_SLOTS, MUSIC_SCENE_IDS, inner, sceneById, sceneByObsName, talkFrames } from './scenes.js';
+import { CIRCLE_MASK, DEVICE_PROP, FX, frameMatches } from './installer.js';
 import { MANAGED_INPUT, speakingNow } from './devices.js';
 import { pngHasPicture } from './png.js';
 import { sceneMusicTracks } from './scene-music.js';
@@ -11,6 +11,8 @@ export const WAITING_AUDIO = SRC.overlay('waiting');
 const SILENT_OVERLAYS = new Set([...SCENES.filter(({ id }) => id !== 'waiting').map(({ id }) => SRC.overlay(id)), BOOTH_OVERLAY]);
 const MANAGED_GRAPHICS = new Set([...SILENT_OVERLAYS, WAITING_AUDIO, SRC.transition, ...BOOTH_DECKS.map((deck) => deck.input)]);
 const MIC_COLORS = ['teal', 'violet', 'rose', 'amber', 'blue', 'slate'];
+const PLAYING_MEDIA = new Set(['OBS_MEDIA_STATE_PLAYING', 'OBS_MEDIA_STATE_OPENING', 'OBS_MEDIA_STATE_BUFFERING']);
+const STOPPED_MEDIA = new Set(['OBS_MEDIA_STATE_NONE', 'OBS_MEDIA_STATE_STOPPED', 'OBS_MEDIA_STATE_ENDED']);
 const meterDb = (mul) => mul > 0 ? Math.max(-60, Math.floor(20 * Math.log10(mul))) : -60;
 export const customSceneId = (name, uuid) => uuid ? `obs:${uuid}` : `obs-name:${encodeURIComponent(name)}`;
 
@@ -74,6 +76,7 @@ export class LiveSync {
       [special.mic1, 'ไมค์ OBS 1'], [special.mic2, 'ไมค์ OBS 2'],
       [special.mic3, 'ไมค์ OBS 3'], [special.mic4, 'ไมค์ OBS 4'],
       [SRC.music, 'เพลงรอ'], [WAITING_AUDIO, 'เสียงคลิป Waiting'],
+      [SRC.sharedMusic, 'เพลงต่อเนื่อง · รอ / พัก / จบ'],
       ...Object.values(MUSIC_SLOTS).map(({ input, label }) => [input, 'เพลง · ' + label]),
       ...BOOTH_DECKS.map((deck) => [deck.input, `คลิปบูธ ${deck.input.at(-1)}`]),
       ...cameras.map((c) => [c.obs, `เสียง${c.name}`]), ...guests.map((g) => [g.obs, g.name])
@@ -141,9 +144,9 @@ export class LiveSync {
       const update = { audio: this.state.audio.map((a) => a.name === name ? { ...a, ...patch } : a) };
       const safe = this.state.safe;
       if (safe?.active && !safe.pending && typeof patch.muted === 'boolean' && Object.hasOwn(safe.prevMutes, name)) {
-        const unmuted = safe.unmuted.filter((input) => input !== name);
+        const unmuted = (safe.unmuted || []).filter((input) => input !== name);
         if (!patch.muted) unmuted.push(name);
-        update.safe = { ...safe, unmuted, unverified: safe.unverified.filter((input) => input !== name) };
+        update.safe = { ...safe, unmuted, unverified: (safe.unverified || []).filter((input) => input !== name) };
       }
       this.set(update);
     }
@@ -206,13 +209,17 @@ export class LiveSync {
       }
       case 'CurrentSceneCollectionChanging':
         this.collectionChanging = true;
+        this.sharedMusicReady = false;
         this.sceneRefresh++;
         this.audioRefresh++;
-        this.set({ installed: false, waitingInstalled: false, customScenes: [], sceneSources: [] });
+        this.set({ installed: false, waitingInstalled: false, customScenes: [], sceneSources: [], down: [], cameraConfigured: [], cameraFrames: {}, cameraOnAir: {} });
         break;
       case 'CurrentSceneCollectionChanged':
         this.collectionChanging = false;
-        // Fall through to refresh the new collection.
+        if (!this.state.install.running) {
+          this.refreshAll().then(() => this.queueDevices(() => this.syncSceneMusic())).catch(() => {});
+        }
+        break;
       case 'SceneNameChanged':
       case 'SceneListChanged':
         if (!this.state.install.running) this.refreshAll().catch(() => {});
@@ -235,6 +242,7 @@ export class LiveSync {
         }
         break;
       case 'MediaInputPlaybackEnded':
+        if (d.inputName === SRC.sharedMusic) void this.syncSharedMusicPlayback();
         if (this.booth?.current?.deck.input === d.inputName) this.booth.poll();
         if (this.booth?.current?.mode === 'script' && this.booth.current.deck.input === d.inputName) void this.rundown?.tick();
         if (!isLocalHost(this.store.station?.obs?.host)) {
@@ -249,6 +257,29 @@ export class LiveSync {
         }
         break;
     }
+  }
+
+  syncSharedMusicPlayback() {
+    const ready = () => this.sharedMusicReady && this.state.installed && this.obs.status.connected && !this.state.install?.running;
+    if (!ready()) return;
+    const work = (this.sharedMusicWork || Promise.resolve()).then(async () => {
+      if (!ready()) return;
+      // Leaving: let the switch (and its audio fade) finish before pausing, or the song cuts off mid-fade.
+      if (!MUSIC_SCENE_IDS.has(this.state.program)) await this.programChange?.catch(() => {});
+      if (!ready()) return;
+      const program = this.state.program;
+      const inputName = SRC.sharedMusic;
+      const { mediaState } = await this.obs.call('GetMediaInputStatus', { inputName }, 1500);
+      if (!ready() || this.state.program !== program) return;
+      const play = MUSIC_SCENE_IDS.has(program);
+      let action;
+      if (play && mediaState === 'OBS_MEDIA_STATE_PAUSED') action = 'PLAY';
+      else if (play && STOPPED_MEDIA.has(mediaState)) action = 'RESTART';
+      else if (!play && PLAYING_MEDIA.has(mediaState)) action = 'PAUSE';
+      if (action) await this.obs.call('TriggerMediaInputAction', { inputName, mediaAction: 'OBS_WEBSOCKET_MEDIA_INPUT_ACTION_' + action }, 1500);
+    }).catch((error) => console.warn('[obs] shared music', error.message));
+    this.sharedMusicWork = work;
+    return work.finally(() => { if (this.sharedMusicWork === work) this.sharedMusicWork = null; });
   }
 
   async poll() {
@@ -271,26 +302,95 @@ export class LiveSync {
       if (beforeStream !== this.events.stream) delete patch.stream;
       this.set(patch);
     } catch {}
-    if (++this.pollTick % 2 === 0) await this.probeCameras().catch(() => {});
+    if (++this.pollTick % 2 === 0) {
+      void this.restoreVideoLayout();
+      await this.probeCameras().catch(() => {});
+    }
     await this.booth?.poll();
     await this.rundown?.tick();
   }
 
-  /** A used camera whose picture is fully transparent (or that OBS cannot capture) counts as down.
-   *  Only cameras with a device chosen: "no camera picked yet" is setup, not a lost camera. */
-  async probeCameras() {
-    if (!this.state.installed) return this.state.down.length && this.set({ down: [] });
+  probeCameras() {
+    this.cameraProbe ??= this.readCameraHealth().finally(() => { this.cameraProbe = null; });
+    return this.cameraProbe;
+  }
+
+  async readCameraHealth() {
+    if (!this.state.installed || this.deviceChange) return;
+    const generation = this.events.scene;
     const layout = this.layout();
-    const picked = new Set(this.store.station.devices.cameras.filter((c) => c.device).map((c) => c.id));
-    const usedCameras = this.isManualScene('talk') ? [] : layout.talk.filter((b) => b.kind === 'camera');
-    if (!this.isManualScene('main') || !this.isManualScene('presentation')) usedCameras.push(layout.camera);
-    const used = new Map(usedCameras.filter((c) => c && picked.has(c.id)).map((c) => [c.id, c.obs]));
-    const down = [];
-    for (const [id, obs] of used) {
-      const ok = await this.obs.call('GetSourceScreenshot', { sourceName: obs, imageFormat: 'png', imageWidth: 16, imageHeight: 9 })
-        .then(({ imageData }) => pngHasPicture(Buffer.from(imageData.split(',')[1] || '', 'base64')), () => false);
-      if (!ok) down.push(id);
+    const cameras = this.store.station.devices.cameras;
+    const configured = await Promise.all(cameras.map(async (camera) => {
+      if (camera.device) return true;
+      const settings = await this.obs.call('GetInputSettings', { inputName: camera.obs }).catch(() => null);
+      return settings ? !!settings.inputSettings[DEVICE_PROP[settings.inputKind]] : this.state.cameraConfigured.includes(camera.id);
+    }));
+    const cameraConfigured = cameras.filter((_, i) => configured[i]).map(({ id }) => id);
+    const scenes = [...new Set([this.state.program, this.state.studio ? this.state.preview : null])]
+      .filter((id) => ['main', 'talk', 'presentation'].includes(id) && !this.isManualScene(id));
+    const used = new Map();
+    const cameraOnAir = {};
+    const sceneLayouts = {};
+    const recovering = !!this.cameraNeedsRestore;
+    for (const id of scenes) {
+      let camera = layout.camera;
+      if (recovering && id !== 'talk') {
+        const name = id === 'presentation' ? PRES_CAM_SCENE : sceneById(id).obs;
+        const items = await this.installer.sceneItems(name).catch(() => null);
+        camera = cameras.filter(({ obs }) => items?.get(obs)?.sceneItemEnabled)
+          .sort((a, b) => items.get(b.obs).sceneItemIndex - items.get(a.obs).sceneItemIndex)[0];
+        if (items) cameraOnAir[id] = camera?.id ?? null;
+      }
+      sceneLayouts[id] = { ...layout, camera };
+      const placed = id === 'talk' ? layout.talk.filter((item) => item.kind === 'camera') : [camera];
+      for (const source of placed) if (source && cameraConfigured.includes(source.id)) used.set(source.id, source.obs);
     }
-    if (down.join() !== this.state.down.join()) this.set({ down });
+    const signal = await Promise.all([...used].map(async ([id, sourceName]) => {
+      const picture = await this.obs.call('GetSourceScreenshot', { sourceName, imageFormat: 'png', imageWidth: 16, imageHeight: 9 })
+        .then(({ imageData }) => pngHasPicture(Buffer.from(imageData.split(',')[1] || '', 'base64')), () => false);
+      return picture ? null : id;
+    }));
+    const down = signal.filter(Boolean);
+    const healthy = new Set([...used.keys()].filter((id) => !down.includes(id)));
+    const framesUnchecked = new Set();
+    const cameraFrames = {};
+    for (const scene of scenes) {
+      const frameLayout = sceneLayouts[scene];
+      const frames = await this.checkCameraFrames(scene, frameLayout, healthy).catch(() => {
+        const affected = scene === 'talk' ? frameLayout.talk.filter((item) => item.kind === 'camera') : [frameLayout.camera];
+        for (const camera of affected) if (healthy.has(camera?.id)) framesUnchecked.add(camera.id);
+        return this.state.cameraFrames[scene] || [];
+      });
+      if (frames.length) cameraFrames[scene] = frames;
+    }
+    if (!this.state.installed || this.deviceChange || generation !== this.events.scene || recovering !== !!this.cameraNeedsRestore
+      || JSON.stringify(layout) !== JSON.stringify(this.layout())) return;
+    const patch = { cameraConfigured, down, cameraFrames, cameraOnAir };
+    if (Object.entries(patch).some(([key, value]) => JSON.stringify(value) !== JSON.stringify(this.state[key]))) this.set(patch);
+    return { signalChecked: new Set(used.keys()), framesUnchecked };
+  }
+
+  async checkCameraFrames(scene, layout, healthy) {
+    const full = layout.pres === 'full';
+    const rects = scene === 'talk' ? talkFrames(layout.talk.length).map(inner)
+      : [scene === 'main' ? FULL_FRAME : full ? PRES_FULL.camera : inner(PRESENTATION.camera)];
+    const placements = (scene === 'talk' ? layout.talk : [layout.camera])
+      .map((camera, i) => ({ camera, rect: rects[i] })).filter(({ camera }) => camera && healthy.has(camera.id));
+    if (!placements.length) return [];
+    const sceneName = sceneById(scene).obs;
+    if (scene === 'presentation') {
+      const parent = (await this.installer.sceneItems(sceneName)).get(PRES_CAM_SCENE);
+      if (!parent?.sceneItemEnabled || !frameMatches(await this.installer.itemTransform(sceneName, parent), FULL_FRAME)) return [layout.camera.id];
+      const { filters } = await this.obs.call('GetSourceFilterList', { sourceName: PRES_CAM_SCENE });
+      if (!!filters.find((filter) => filter.filterName === CIRCLE_MASK)?.filterEnabled !== full) return [layout.camera.id];
+    }
+    const itemScene = scene === 'presentation' ? PRES_CAM_SCENE : sceneName;
+    const items = await this.installer.sceneItems(itemScene);
+    const bad = [];
+    for (const { camera, rect } of placements) {
+      const item = items.get(camera.obs);
+      if (!item?.sceneItemEnabled || !frameMatches(await this.installer.itemTransform(itemScene, item), rect, scene !== 'main')) bad.push(camera.id);
+    }
+    return bad;
   }
 }
