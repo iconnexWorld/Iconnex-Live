@@ -20,6 +20,7 @@ export const MUSIC_DIR = path.join(DATA_DIR, 'music');
 export const SCENE_MUSIC_DIR = path.join(DATA_DIR, 'scene-music');
 export const BRAND_DIR = path.join(DATA_DIR, 'brand');
 export const WAITING_DIR = path.join(DATA_DIR, 'waiting-clips');
+export const BRAND_SLOTS = ['mark-white', 'wordmark-white', 'mark-blue', 'wordmark-blue'];
 export const TEMPLATE_DIR = path.join(ROOT, 'public', 'templates');
 
 const newToken = () => randomBytes(18).toString('base64url');
@@ -30,7 +31,9 @@ const DEFAULT_SHOW = () => ({
     name: 'Iconnex World',
     blue: '#0047AF',
     tagline: 'Global Strategy · “Navigating Global Success”',
-    socials: { facebook: 'Iconnex World', line: '', website: '' }
+    socials: { facebook: 'Iconnex World', line: '', website: '' },
+    // Uploaded replacements (files in PARTNER_DIR) for data/brand/<slot>.png; '' = the built-in logo.
+    logos: Object.fromEntries(BRAND_SLOTS.map((slot) => [slot, '']))
   },
   info: {
     topic: '',
@@ -121,6 +124,7 @@ function backup(file, name) {
 export function removePartnerLogo(show, file) {
   if (!file || path.basename(file) !== file || show.partners.some((partner) => partner.logo === file)) return;
   if (show.event?.logo === file || show.client?.logo === file) return;
+  if (Object.values(show.brand?.logos || {}).includes(file)) return;
   fs.rm(path.join(PARTNER_DIR, file), { force: true }, () => {});
 }
 

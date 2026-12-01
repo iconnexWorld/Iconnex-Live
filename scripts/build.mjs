@@ -6,6 +6,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
+import { brandExe } from './brand-exe.mjs';
 
 const ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const DIST = path.join(ROOT, 'dist');
@@ -56,6 +57,10 @@ async function packagePortable(work) {
   };
   fs.writeFileSync(path.join(work, 'sea.json'), JSON.stringify(seaConfig, null, 2));
   execFileSync(process.execPath, ['--build-sea', path.join(work, 'sea.json')], { stdio: 'inherit' });
+  if (isWin) {
+    step('ใส่ไอคอนและชื่อโปรแกรมใน .exe');
+    brandExe(path.join(OUT, exeName), pkg.version);
+  }
   if (!isWin) fs.chmodSync(path.join(OUT, exeName), 0o755);
   if (process.platform === 'darwin') {
     try { execFileSync('codesign', ['--sign', '-', '--force', path.join(OUT, exeName)]); } catch {}

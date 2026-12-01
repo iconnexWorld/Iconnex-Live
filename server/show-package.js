@@ -8,7 +8,7 @@ import zlib from 'node:zlib';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { randomUUID } from 'node:crypto';
-import { DATA_DIR, PARTNER_DIR, WAITING_DIR, SCENE_MUSIC_DIR } from './store.js';
+import { BRAND_SLOTS, DATA_DIR, PARTNER_DIR, WAITING_DIR, SCENE_MUSIC_DIR } from './store.js';
 import { FILE as CLIP_FILE } from './waiting-clip.js';
 import { MAX_MUSIC_BYTES, musicTooLarge, sceneMusicTracks } from './scene-music.js';
 
@@ -38,7 +38,13 @@ async function fileCrc(file) {
 }
 
 // Everything that can carry an uploaded logo (all stored in PARTNER_DIR).
-const logoOwners = (show) => [...(show.partners || []), show.event, show.client].filter((o) => o && typeof o === 'object' && !Array.isArray(o));
+// Brand Kit logos are plain strings in show.brand.logos; getter/setter views let them go through the same code.
+const brandLogos = (show) => {
+  const logos = show.brand?.logos;
+  if (!logos || typeof logos !== 'object' || Array.isArray(logos)) return [];
+  return BRAND_SLOTS.filter((slot) => Object.hasOwn(logos, slot)).map((slot) => ({ get logo() { return logos[slot]; }, set logo(file) { logos[slot] = file || ''; } }));
+};
+const logoOwners = (show) => [...(show.partners || []), show.event, show.client].filter((o) => o && typeof o === 'object' && !Array.isArray(o)).concat(brandLogos(show));
 
 /** Files on disk that the show points at: [zip name, absolute path]. Template demo logos are skipped (every install has them). */
 function mediaOf(show) {

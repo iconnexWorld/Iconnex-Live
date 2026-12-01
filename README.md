@@ -122,7 +122,7 @@ OBS บันทึกฉากและ Source ไว้ใน Scene Collection
 - **ข้อมูลไลฟ์** แก้หัวข้อ หัวข้อย่อย ข้อความพัก Ticker ลิงก์ Promo QR และรายชื่อผู้พูด ลำดับสามคนแรกตรงกับช่อง Talk ใส่ลิงก์แขกในช่อง 2–3 เมื่อได้รับลิงก์จริง
 - **Partner** เปิด **ข้อมูลบริษัท** เพื่อแก้ประเภทธุรกิจ รายละเอียด เว็บไซต์ และอีเมล แตะที่โลโก้เพื่ออัปโหลดรูปใหม่ ชื่อและโลโก้แสดงใน Overlay ตามรูปแบบ Bar หรือ Card ที่เลือก
 - **ข้อมูลไลฟ์ → Promo QR** วางลิงก์เพื่อดูตัวอย่างและเปิดลิงก์ทดสอบ กด **อัปเดตบนจอ** เพื่อใช้ฉบับร่าง ล้างลิงก์แล้วกดอัปเดตเพื่อเอา QR ออก
-- **ตั้งค่า → Brand Kit** แก้ Facebook, LINE OA และเว็บไซต์ ก่อนใช้จริงให้แทนข้อมูลตัวอย่างและทดสอบ Promo QR บนมือถือ
+- **ตั้งค่า → Brand Kit** แก้ชื่อแบรนด์ Tagline สีหลัก และโลโก้ 4 ช่อง (สัญลักษณ์/ตัวอักษร สีขาวและสีแบรนด์) เปลี่ยนโลโก้แล้วกราฟิกใน OBS โหลดใหม่เอง กด “ใช้โลโก้เดิม” เพื่อกลับไปใช้โลโก้ Iconnex · แก้ Facebook, LINE OA และเว็บไซต์ได้ที่นี่ ก่อนใช้จริงให้แทนข้อมูลตัวอย่างและทดสอบ Promo QR บนมือถือ
 - ปุ่ม **ดาวน์โหลดข้อมูล JSON** ให้สำเนาเทมเพลตต้นฉบับสำหรับใช้อ้างอิงหรือแก้ไขภายนอก
 
 ## โครงสร้างโค้ด
@@ -130,6 +130,9 @@ OBS บันทึกฉากและ Source ไว้ใน Scene Collection
 - `server/index.js` เซิร์ฟเวอร์ HTTP + SSE, auth ด้วย token, Pairing QR
 - `server/obs.js` client obs-websocket v5 (ไม่ใช้ไลบรารีเพิ่ม)
 - `server/live.js` สถานะสดและคำสั่งทั้งหมดจาก Control Panel
+- `server/live-sync.js` อ่านสถานะจาก OBS (ฉาก สตรีม เสียง) และรับ event ของ OBS · class แม่ของ `Live`
+- `server/live-devices.js` กล้อง ไมค์ จอ แขก กรอบ Talk และการปรับเสียงไมค์ · อยู่ระหว่าง `LiveSync` กับ `Live`
+- `scripts/brand-exe.mjs` ใส่ไอคอน (`scripts/IconnexLive.ico`) และชื่อโปรแกรมลงใน `.exe` ตอน build
 - `server/installer.js` สร้าง Scene collection “Iconnex Live” ใน OBS
 - `server/show-package.js` Export/Import Show Package (`.iconnex.zip`, เขียน/อ่าน zip เองไม่ใช้ไลบรารี)
 - `server/scenes.js` ชื่อ Scene/Source และตำแหน่งกรอบภาพ (ต้องตรงกับ `public/overlay/overlay.js`)
@@ -139,5 +142,4 @@ OBS บันทึกฉากและ Source ไว้ใน Scene Collection
 ## ยังไม่ได้ทำในรุ่นนี้
 
 - ใบรับรอง code signing (ตอนนี้ Windows/Mac จะเตือนตอนเปิดครั้งแรก)
-- ไอคอนของไฟล์ `.exe` (ตอนนี้เป็นไอคอน Node.js)
-- หน้าแก้ Brand Kit เต็มรูปแบบ (สี/โลโก้ แก้ใน `data/show.json` และ `data/brand/`)
+- build สำหรับ Mac (ต้องสั่งบน Mac)

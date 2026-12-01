@@ -62,6 +62,21 @@ export class Installer {
     return new Map(inputs.map((i) => [i.inputName, i.inputKind]));
   }
 
+  /** Empty the file path of IX music and booth decks whose file is gone, so OBS stops asking about missing files at start. */
+  async clearMissingMedia() {
+    const existing = await this.inputNames();
+    const managed = [SRC.music, ...Object.values(MUSIC_SLOTS).map((slot) => slot.input), ...BOOTH_DECKS.map((deck) => deck.input)];
+    const cleared = [];
+    for (const inputName of managed.filter((name) => existing.has(name))) {
+      const { inputSettings } = await this.obs.call('GetInputSettings', { inputName });
+      if (inputSettings.local_file && !fs.existsSync(inputSettings.local_file)) {
+        await this.obs.call('SetInputSettings', { inputName, inputSettings: { local_file: '' } });
+        cleared.push(inputName);
+      }
+    }
+    return cleared;
+  }
+
   async prepareBooth(deck, settings, overlayUrl) {
     const [{ scenes }, existing] = await Promise.all([this.obs.call('GetSceneList'), this.inputNames()]);
     const kind = await this.kind('media');

@@ -2,10 +2,9 @@
 // requests, and mirrors OBS events back into state for every client.
 import fs from 'node:fs';
 import path from 'node:path';
-import { BOOTH_DECKS, BOOTH_OVERLAY, BOOTH_SCREEN, COLLECTION, PRES_CAM_SCENE, SCENES, SRC, MUSIC_SLOTS, sceneById, sceneByObsName } from './scenes.js';
-import { Installer, FX, COMP_PRESETS } from './installer.js';
-import { DEVICE_KINDS, CAMERA_RES, TALK_MAX, MANAGED_INPUT, newDevice, resolveLayout, speakingNow } from './devices.js';
-import { pngHasPicture } from './png.js';
+import { BOOTH_DECKS, BOOTH_OVERLAY, BOOTH_SCREEN, PRES_CAM_SCENE, SCENES, SRC, sceneById, sceneByObsName } from './scenes.js';
+import { Installer } from './installer.js';
+import { DEVICE_KINDS, speakingNow } from './devices.js';
 import { SCENE_AUDIO_FADE_MS, SceneAudioFade } from './scene-audio.js';
 import { newId, removePartnerLogo, SCENE_MUSIC_DIR } from './store.js';
 import { sceneMusicTracks } from './scene-music.js';
@@ -13,6 +12,8 @@ import { isLocalHost } from './net.js';
 import { BoothPlayback } from './booth.js';
 import { startAutoRehearsal } from './rehearsal.js';
 import { Rundown, validateRundown } from './rundown.js';
+import { LiveDevices } from './live-devices.js';
+import { WAITING_AUDIO, customSceneId } from './live-sync.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const WIPE_COVER_MS = 450; // after full cover, with room for the browser's next frame
@@ -22,18 +23,13 @@ const WIPE_AUDIO_OVERLAP_MS = 220;
 const WAITING_PREROLL_MS = 125;
 const WAITING_AUDIO_PREROLL_MS = 250;
 const WAITING_FADE_DELAY_MS = 90; // OBS activates the Browser Source's audio after the native fade starts.
-const WAITING_AUDIO = SRC.overlay('waiting');
 const WAITING_SCENE = sceneById('waiting').obs;
-const SILENT_OVERLAYS = new Set([...SCENES.filter(({ id }) => id !== 'waiting').map(({ id }) => SRC.overlay(id)), BOOTH_OVERLAY]);
-const MANAGED_GRAPHICS = new Set([...SILENT_OVERLAYS, WAITING_AUDIO, SRC.transition, ...BOOTH_DECKS.map((deck) => deck.input)]);
 const MIXER_COLORS = new Set(['blue', 'teal', 'amber', 'violet', 'rose', 'slate']);
 const MONITOR_TYPES = new Set(['OBS_MONITORING_TYPE_NONE', 'OBS_MONITORING_TYPE_MONITOR_ONLY', 'OBS_MONITORING_TYPE_MONITOR_AND_OUTPUT']);
-const MIC_COLORS = ['teal', 'violet', 'rose', 'amber', 'blue', 'slate'];
-const meterDb = (mul) => mul > 0 ? Math.max(-60, Math.floor(20 * Math.log10(mul))) : -60;
-const customSceneId = (name, uuid) => uuid ? `obs:${uuid}` : `obs-name:${encodeURIComponent(name)}`;
 
-export class Live {
+export class Live extends LiveDevices {
   constructor({ store, obs, hub, urls }) {
+    super();
     this.store = store;
     this.obs = obs;
     this.hub = hub;
@@ -89,6 +85,7 @@ export class Live {
       await this.booth.recover();
       await this.sceneAudio.recover(this.state.audio.map((channel) => channel.name));
       await this.queueDevices(() => this.syncSceneMusic());
+      await this.clearMissingMedia();
       // Once per app start: reload overlay pages so OBS runs this version's code.
       if (!this.overlaysReloaded && this.state.installed) {
         try {
@@ -192,287 +189,6 @@ export class Live {
         music: this.store.musicFile()?.split(/[\\/]/).pop() || null
       }
     };
-  }
-
-  // ---------- OBS state sync ----------
-
-  async refreshAll() {
-    if (this.collectionChanging) return;
-    const obs = this.obs;
-    const generation = ++this.sceneRefresh;
-    const since = { ...this.events };
-    const [collection, sceneList, studio, stream, record] = await Promise.all([
-      obs.call('GetSceneCollectionList'), obs.call('GetSceneList'),
-      obs.call('GetStudioModeEnabled'), obs.call('GetStreamStatus'), obs.call('GetRecordStatus')
-    ]);
-    const { currentSceneCollectionName } = collection;
-    const { scenes } = sceneList;
-    const names = new Set(scenes.map((s) => s.sceneName));
-    const installed = currentSceneCollectionName === COLLECTION && SCENES.every((s) => s.id === 'waiting' || names.has(s.obs));
-    const customScenes = currentSceneCollectionName === COLLECTION
-      ? scenes.filter(({ sceneName }) => sceneName !== PRES_CAM_SCENE && !sceneByObsName(sceneName) && !BOOTH_DECKS.some((deck) => deck.obs === sceneName))
-        .sort((a, b) => a.sceneIndex - b.sceneIndex)
-        .map(({ sceneName, sceneUuid }) => ({ id: customSceneId(sceneName, sceneUuid), obs: sceneName, uuid: sceneUuid }))
-      : [];
-    const currentProgramSceneName = sceneList.currentProgramSceneName
-      ?? (await obs.call('GetCurrentProgramScene')).currentProgramSceneName;
-    const { studioModeEnabled } = studio;
-    const previewName = studioModeEnabled
-      ? sceneList.currentPreviewSceneName ?? (await obs.call('GetCurrentPreviewScene').catch(() => null))?.currentPreviewSceneName ?? null
-      : null;
-    if (generation !== this.sceneRefresh) return;
-    const patch = {
-      installed,
-      waitingInstalled: installed && names.has(sceneById('waiting').obs),
-      collection: currentSceneCollectionName,
-      customScenes
-    };
-    if (since.scene === this.events.scene) Object.assign(patch, {
-      programName: currentProgramSceneName,
-      studio: studioModeEnabled,
-      previewName
-    });
-    patch.program = this.sceneId(Object.hasOwn(patch, 'programName') ? patch.programName : this.state.programName, customScenes);
-    patch.preview = this.sceneId(Object.hasOwn(patch, 'previewName') ? patch.previewName : this.state.previewName, customScenes);
-    if (since.stream === this.events.stream) patch.stream = { active: stream.outputActive, timecode: stream.outputTimecode || '' };
-    if (since.record === this.events.record) patch.record = { active: record.outputActive, timecode: record.outputTimecode || '' };
-    this.set(patch);
-    await this.refreshAudio();
-  }
-
-  async refreshAudio() {
-    const generation = ++this.audioRefresh;
-    const call = (request, inputName) => this.obs.call(request, { inputName });
-    const [{ inputs }, special] = await Promise.all([
-      this.obs.call('GetInputList'), this.obs.call('GetSpecialInputs').catch(() => ({}))
-    ]);
-    const kinds = new Map(inputs.map(({ inputName, inputKind }) => [inputName, inputKind]));
-    const { cameras, mics } = this.store.station.devices;
-    const guests = this.store.show.guests || [];
-    const labels = new Map([
-      ...mics.map((m) => [m.obs, m.name]),
-      [special.desktop1, 'เสียงคอม 1'], [special.desktop2, 'เสียงคอม 2'],
-      [special.mic1, 'ไมค์ OBS 1'], [special.mic2, 'ไมค์ OBS 2'],
-      [special.mic3, 'ไมค์ OBS 3'], [special.mic4, 'ไมค์ OBS 4'],
-      [SRC.music, 'เพลงรอ'], [WAITING_AUDIO, 'เสียงคลิป Waiting'],
-      ...Object.values(MUSIC_SLOTS).map(({ input, label }) => [input, 'เพลง · ' + label]),
-      ...BOOTH_DECKS.map((deck) => [deck.input, `คลิปบูธ ${deck.input.at(-1)}`]),
-      ...cameras.map((c) => [c.obs, `เสียง${c.name}`]), ...guests.map((g) => [g.obs, g.name])
-    ].filter(([name]) => name));
-    const globals = new Set(Object.values(special).filter(Boolean));
-    const ixMics = new Set(mics.map((m) => m.obs));
-    const microphones = new Set([...ixMics, special.mic1, special.mic2, special.mic3, special.mic4]);
-    const colors = new Map([
-      ...mics.map((m, i) => [m.obs, MIC_COLORS[i % MIC_COLORS.length]]),
-      [special.desktop1, 'amber'], [special.desktop2, 'amber'],
-      [special.mic1, 'teal'], [special.mic2, 'teal'], [special.mic3, 'teal'], [special.mic4, 'teal'],
-      [WAITING_AUDIO, 'blue'], [SRC.music, 'violet'], ...guests.map((g, i) => [g.obs, i % 2 ? 'violet' : 'rose'])
-    ]);
-    const names = new Set([...labels.keys(), ...kinds.keys()]);
-    const channels = await Promise.all([...names].map(async (name) => {
-      if ((!globals.has(name) && !kinds.has(name)) || name === SRC.transition || SILENT_OVERLAYS.has(name)) return null;
-      try {
-        if (kinds.get(name) === 'browser_source') {
-          const { inputSettings } = await call('GetInputSettings', name);
-          if (!inputSettings.reroute_audio) return null;
-        }
-        const { inputVolumeDb: db } = await call('GetInputVolume', name);
-        const [{ inputMuted: muted }, { monitorType }] = await Promise.all([
-          call('GetInputMute', name), call('GetInputAudioMonitorType', name).catch(() => ({}))
-        ]);
-        const fx = ixMics.has(name) ? await this.readFx(name) : null;
-        return { name, label: labels.get(name) || name, defaultColor: colors.get(name) || 'slate', volumeDb: Number.isFinite(db) ? db : null, muted, monitorType, fx, managed: MANAGED_INPUT.test(name), microphone: microphones.has(name) || /^(wasapi|coreaudio|pulse)_input_capture$/.test(kinds.get(name) || '') };
-      } catch {
-        return null;
-      }
-    }));
-    if (this.audioRefresh === generation) {
-      this.globalAudio = globals;
-      const sceneSources = this.state.collection === COLLECTION
-        ? [...kinds.keys()].filter((name) => !MANAGED_GRAPHICS.has(name) && !globals.has(name)).sort((a, b) => a.localeCompare(b))
-        : [];
-      this.set({ audio: channels.filter(Boolean), sceneSources });
-    }
-  }
-
-  /** Mic processing as the panel shows it: gain dB, noise on/off, compressor preset, sync ms. */
-  async readFx(name) {
-    const [{ filters }, sync] = await Promise.all([
-      this.obs.call('GetSourceFilterList', { sourceName: name }),
-      this.obs.call('GetInputAudioSyncOffset', { inputName: name }).catch(() => ({ inputAudioSyncOffset: 0 }))
-    ]);
-    const f = (n) => filters.find((x) => x.filterName === n);
-    const gain = f(FX.gain), noise = f(FX.noise), comp = f(FX.comp);
-    return {
-      gain: gain ? Number(gain.filterSettings?.db) || 0 : null,
-      noise: noise ? !!noise.filterEnabled : null,
-      comp: !comp ? null : !comp.filterEnabled ? 'off' : (Number(comp.filterSettings?.ratio) || 0) >= 8 ? 'strong' : 'speech',
-      sync: sync.inputAudioSyncOffset || 0
-    };
-  }
-
-  async refreshFx(name) {
-    if (!this.state.audio.some((a) => a.name === name && a.fx)) return;
-    const fx = await this.readFx(name).catch(() => null);
-    if (fx) this.updateAudio(name, { fx });
-  }
-
-  updateAudio(name, patch) {
-    if (this.state.audio.some((a) => a.name === name)) {
-      const update = { audio: this.state.audio.map((a) => a.name === name ? { ...a, ...patch } : a) };
-      const safe = this.state.safe;
-      if (safe?.active && !safe.pending && typeof patch.muted === 'boolean' && Object.hasOwn(safe.prevMutes, name)) {
-        const unmuted = safe.unmuted.filter((input) => input !== name);
-        if (!patch.muted) unmuted.push(name);
-        update.safe = { ...safe, unmuted, unverified: safe.unverified.filter((input) => input !== name) };
-      }
-      this.set(update);
-    }
-  }
-
-  onObsEvent(type, d) {
-    switch (type) {
-      case 'CurrentProgramSceneChanged':
-        this.events.scene++;
-        this.set({
-          program: this.sceneId(d.sceneName), programName: d.sceneName,
-          ...(this.state.safe?.active && !this.state.safe.pending ? {
-            safe: { ...this.state.safe, sceneFailed: d.sceneName !== sceneById('brb').obs }
-          } : {})
-        });
-        this.booth?.programChanged(d.sceneName);
-        this.rundown?.programChanged(d.sceneName);
-        break;
-      case 'CurrentPreviewSceneChanged':
-        this.events.scene++;
-        this.set({ preview: this.sceneId(d.sceneName), previewName: d.sceneName });
-        break;
-      case 'StudioModeStateChanged':
-        this.events.scene++;
-        this.set(d.studioModeEnabled ? { studio: true } : { studio: false, preview: null, previewName: null });
-        if (d.studioModeEnabled) this.refreshAll().catch(() => {});
-        break;
-      case 'StreamStateChanged':
-        this.events.stream++;
-        this.streamStarting = d.outputState === 'OBS_WEBSOCKET_OUTPUT_STARTING';
-        this.set({ stream: { ...this.state.stream, active: d.outputActive } });
-        void this.rundown?.tick();
-        break;
-      case 'RecordStateChanged':
-        this.events.record++;
-        this.recordStarting = d.outputState === 'OBS_WEBSOCKET_OUTPUT_STARTING';
-        this.set({ record: { ...this.state.record, active: d.outputActive } });
-        break;
-      case 'InputMuteStateChanged':
-        this.updateAudio(d.inputName, { muted: d.inputMuted });
-        break;
-      case 'InputVolumeChanged':
-        this.updateAudio(d.inputName, { volumeDb: Number.isFinite(d.inputVolumeDb) ? d.inputVolumeDb : null });
-        break;
-      case 'InputAudioMonitorTypeChanged':
-        this.updateAudio(d.inputName, { monitorType: d.monitorType });
-        break;
-      case 'InputVolumeMeters': {
-        const channels = new Set(this.state.audio.map((a) => a.name));
-        const levels = Object.create(null);
-        for (const inp of d.inputs) {
-          if (channels.has(inp.inputName)) levels[inp.inputName] = (inp.inputLevelsMul || []).slice(0, 2).map((ch) => meterDb(ch[1]));
-        }
-        this.levels = levels;
-        this.levelsDirty = true;
-        const muted = new Set(this.state.audio.filter((ch) => ch.muted).map((ch) => ch.name));
-        const speaking = speakingNow(this.store.station.devices.mics, levels, muted, this.heard, Date.now());
-        if (speaking.join() !== this.state.speaking.join()) this.set({ speaking });
-        break;
-      }
-      case 'CurrentSceneCollectionChanging':
-        this.collectionChanging = true;
-        this.sceneRefresh++;
-        this.audioRefresh++;
-        this.set({ installed: false, waitingInstalled: false, customScenes: [], sceneSources: [] });
-        break;
-      case 'CurrentSceneCollectionChanged':
-        this.collectionChanging = false;
-        // Fall through to refresh the new collection.
-      case 'SceneNameChanged':
-      case 'SceneListChanged':
-        if (!this.state.install.running) this.refreshAll().catch(() => {});
-        break;
-      case 'InputCreated':
-      case 'InputRemoved':
-      case 'InputNameChanged':
-        if (!this.collectionChanging && !this.state.install.running) this.refreshAudio().catch(() => {});
-        break;
-      case 'SourceFilterEnableStateChanged':
-      case 'SourceFilterSettingsChanged':
-        this.refreshFx(d.sourceName).catch(() => {});
-        break;
-      case 'InputAudioSyncOffsetChanged':
-        this.refreshFx(d.inputName).catch(() => {});
-        break;
-      case 'InputSettingsChanged':
-        if (/^IX Guest( |$)/.test(d.inputName) || Object.hasOwn(d.inputSettings || {}, 'reroute_audio')) {
-          this.refreshAudio().catch(() => {});
-        }
-        break;
-      case 'MediaInputPlaybackEnded':
-        if (this.booth?.current?.deck.input === d.inputName) this.booth.poll();
-        if (this.booth?.current?.mode === 'script' && this.booth.current.deck.input === d.inputName) void this.rundown?.tick();
-        if (!isLocalHost(this.store.station?.obs?.host)) {
-          const slot = Object.entries(MUSIC_SLOTS).find(([, config]) => config.loop && config.input === d.inputName);
-          if (slot && sceneMusicTracks(this.store.show.sceneMusic)[slot[0]]) {
-            this.obs.call('GetCurrentProgramScene').then(({ currentProgramSceneName }) => {
-              if (slot[1].scenes.includes(sceneByObsName(currentProgramSceneName)?.id)) {
-                return this.obs.call('TriggerMediaInputAction', { inputName: d.inputName, mediaAction: 'OBS_WEBSOCKET_MEDIA_INPUT_ACTION_RESTART' });
-              }
-            }).catch(() => {});
-          }
-        }
-        break;
-    }
-  }
-
-  async poll() {
-    if (!this.obs.status.connected) return;
-    try {
-      const s = await this.obs.call('GetStats');
-      const drop = s.outputTotalFrames ? (100 * s.outputSkippedFrames) / s.outputTotalFrames : 0;
-      const stats = { fps: Math.round(s.activeFps), cpu: Math.round(s.cpuUsage), drop: Math.round(drop * 10) / 10 };
-      const patch = { stats };
-      const beforeStream = this.events.stream;
-      if (this.state.stream.active || this.state.rehearsal) {
-        const st = await this.obs.call('GetStreamStatus');
-        patch.stream = { active: st.outputActive, timecode: (st.outputTimecode || '').split('.')[0] };
-      }
-      if (this.state.record.active) {
-        const before = this.events.record;
-        const rc = await this.obs.call('GetRecordStatus');
-        if (before === this.events.record) patch.record = { active: rc.outputActive, timecode: (rc.outputTimecode || '').split('.')[0] };
-      }
-      if (beforeStream !== this.events.stream) delete patch.stream;
-      this.set(patch);
-    } catch {}
-    if (++this.pollTick % 2 === 0) await this.probeCameras().catch(() => {});
-    await this.booth?.poll();
-    await this.rundown?.tick();
-  }
-
-  /** A used camera whose picture is fully transparent (or that OBS cannot capture) counts as down.
-   *  Only cameras with a device chosen: "no camera picked yet" is setup, not a lost camera. */
-  async probeCameras() {
-    if (!this.state.installed) return this.state.down.length && this.set({ down: [] });
-    const layout = this.layout();
-    const picked = new Set(this.store.station.devices.cameras.filter((c) => c.device).map((c) => c.id));
-    const usedCameras = this.isManualScene('talk') ? [] : layout.talk.filter((b) => b.kind === 'camera');
-    if (!this.isManualScene('main') || !this.isManualScene('presentation')) usedCameras.push(layout.camera);
-    const used = new Map(usedCameras.filter((c) => c && picked.has(c.id)).map((c) => [c.id, c.obs]));
-    const down = [];
-    for (const [id, obs] of used) {
-      const ok = await this.obs.call('GetSourceScreenshot', { sourceName: obs, imageFormat: 'png', imageWidth: 16, imageHeight: 9 })
-        .then(({ imageData }) => pngHasPicture(Buffer.from(imageData.split(',')[1] || '', 'base64')), () => false);
-      if (!ok) down.push(id);
-    }
-    if (down.join() !== this.state.down.join()) this.set({ down });
   }
 
   // ---------- helpers ----------
@@ -684,8 +400,19 @@ export class Live {
         throw error;
       }
       await this.syncSceneMusic();
+      // Replaced tracks can be GBs each: drop files no slot uses any more (OBS has moved off them above).
+      const used = new Set(Object.values(sceneMusicTracks(this.store.show.sceneMusic)).filter(Boolean).map(({ file }) => file));
+      for (const old of Object.values(sceneMusicTracks(previous))) {
+        if (old && !used.has(old.file) && !this.state.musicWarning) await fs.promises.rm(path.join(SCENE_MUSIC_DIR, old.file), { force: true }).catch(() => {});
+      }
       return this.state.musicWarning;
     });
+  }
+
+  /** OBS on this machine only: its paths are on our disk. */
+  async clearMissingMedia() {
+    if (!this.state.installed || !isLocalHost(this.store.station.obs.host)) return;
+    await this.installer.clearMissingMedia().catch((e) => console.warn('[obs] missing media', e.message));
   }
 
   // ---------- actions from the Control Panel ----------
@@ -1073,7 +800,7 @@ export class Live {
         return;
       }
       case 'overlay':
-        if (!(a.key in show.overlays)) throw new Error('ไม่รู้จัก overlay นี้');
+        if (!Object.hasOwn(show.overlays, a.key)) throw new Error('ไม่รู้จัก overlay นี้');
         show.overlays[a.key] = !!a.on;
         return this.showSaved();
       case 'lowerThird': {
@@ -1134,10 +861,24 @@ export class Live {
         return;
       }
       case 'brand': {
-        const s = a.patch?.socials || {};
+        const p = a.patch || {};
+        if (p.name != null && (typeof p.name !== 'string' || !p.name.trim())) throw new Error('ใส่ชื่อแบรนด์');
+        if (p.blue != null && !/^#[\da-f]{6}$/i.test(p.blue)) throw new Error('สีแบรนด์ต้องเป็นรหัสสีแบบ #0047AF');
+        const removed = typeof p.resetLogo === 'string' && Object.hasOwn(show.brand.logos, p.resetLogo) ? show.brand.logos[p.resetLogo] : '';
+        const previous = structuredClone(show.brand);
+        const s = p.socials || {};
         for (const k of ['facebook', 'line', 'website']) if (typeof s[k] === 'string') show.brand.socials[k] = s[k].slice(0, 120);
-        if (typeof a.patch?.tagline === 'string') show.brand.tagline = a.patch.tagline.slice(0, 160);
-        return this.showSaved();
+        if (typeof p.tagline === 'string') show.brand.tagline = p.tagline.slice(0, 160);
+        if (typeof p.name === 'string') show.brand.name = p.name.trim().slice(0, 60);
+        if (typeof p.blue === 'string') show.brand.blue = p.blue.toUpperCase();
+        if (removed) show.brand.logos[p.resetLogo] = '';
+        try { this.showSaved(); }
+        catch (error) { show.brand = previous; throw error; }
+        if (removed) {
+          removePartnerLogo(show, removed);
+          await this.reloadOverlays().catch(() => {});
+        }
+        return;
       }
       case 'speakerAdd': {
         const id = newId();
@@ -1326,188 +1067,6 @@ export class Live {
     if (reloaded.has(WAITING_AUDIO)) await this.refreshAudio();
   }
 
-  // ---------- devices ----------
-
-  layout() {
-    return resolveLayout(this.store.show, this.store.station);
-  }
-
-  /** One OBS device change at a time; scene switches and installs never interleave with it. */
-  queueDevices(work) {
-    const run = (this.deviceChange || Promise.resolve()).catch(() => {}).then(work);
-    this.deviceChange = run;
-    return run.finally(() => { if (this.deviceChange === run) this.deviceChange = null; });
-  }
-
-  /** Make OBS match the saved device lists (no-op until the scenes are installed). */
-  async applyDevices() {
-    if (!this.state.installed || !this.obs.status.connected) return;
-    const { station, show } = this.store;
-    await this.queueDevices(() => this.installer.syncDevices({ devices: station.devices, guests: show.guests, layout: this.layout() }));
-    await this.refreshAudio();
-  }
-
-  deviceList(kind) {
-    const k = DEVICE_KINDS[kind];
-    if (!k) throw new Error('ไม่รู้จักประเภทอุปกรณ์');
-    const owner = k.home === 'show' ? this.store.show : this.store.station.devices;
-    return { k, owner, list: owner[k.list] };
-  }
-
-  saveDevices(kind) {
-    if (DEVICE_KINDS[kind].home === 'show') this.store.saveShow();
-    else this.store.saveStation();
-    this.hub.changed();
-  }
-
-  /** Validated editable fields of one device. */
-  deviceFields(kind, a) {
-    const out = {};
-    if (a.name != null) {
-      const name = String(a.name).trim().slice(0, 40);
-      if (!name) throw new Error('ตั้งชื่ออุปกรณ์ก่อน');
-      out.name = name;
-    }
-    if (kind !== 'guest' && typeof a.device === 'string') out.device = a.device.slice(0, 400);
-    if (kind === 'camera' && a.res != null) {
-      if (!CAMERA_RES.includes(a.res)) throw new Error('ความละเอียดกล้องไม่ถูกต้อง');
-      out.res = a.res;
-    }
-    if (kind === 'mic' && a.speakerId !== undefined) {
-      if (a.speakerId && !this.store.show.speakers.some((sp) => sp.id === a.speakerId)) throw new Error('ไม่พบผู้พูด');
-      out.speakerId = a.speakerId || null;
-    }
-    if (kind === 'guest' && typeof a.url === 'string') {
-      const url = a.url.trim().slice(0, 1000);
-      if (url && (!/^https?:\/\//i.test(url) || !URL.canParse(url))) throw new Error('ลิงก์แขกต้องขึ้นต้นด้วย https:// หรือ http://');
-      out.url = url;
-    }
-    return out;
-  }
-
-  async deviceAdd(a) {
-    const { k, list } = this.deviceList(a.kind);
-    if (list.length >= k.max) throw new Error(`เพิ่ม${k.label}ได้สูงสุด ${k.max} ${k.label === 'แขก' ? 'คน' : 'ตัว'}`);
-    const fields = this.deviceFields(a.kind, a);
-    if (a.kind === 'mic' && !fields.device) fields.device = 'default';
-    const dev = newDevice(a.kind, list, fields);
-    list.push(dev);
-    try { this.saveDevices(a.kind); }
-    catch (error) { list.pop(); throw error; }
-    await this.applyDevices();
-    return { id: dev.id };
-  }
-
-  async deviceUpdate(a) {
-    const { list } = this.deviceList(a.kind);
-    const dev = list.find((d) => d.id === a.id);
-    if (!dev) throw new Error('ไม่พบอุปกรณ์นี้');
-    const fields = this.deviceFields(a.kind, a);
-    const before = { ...dev };
-    Object.assign(dev, fields);
-    try { this.saveDevices(a.kind); }
-    catch (error) { Object.assign(dev, before); throw error; }
-    // A new name or speaker link only changes labels; anything else has to reach OBS.
-    if (Object.keys(fields).some((key) => key !== 'name' && key !== 'speakerId')) await this.applyDevices();
-    else await this.refreshAudio().catch(() => {});
-  }
-
-  async deviceRemove(a) {
-    if (this.state.stream.active || this.state.record.active) throw new Error('ลบอุปกรณ์ระหว่างไลฟ์หรืออัดไม่ได้ · ปิดเสียงหรือเปลี่ยนกล้องแทน');
-    if (a.everywhere === true) {
-      await this.queueDevices(async () => {
-        if (!this.state.installed || !this.obs.status.connected) {
-          throw new Error('เชื่อมต่อ OBS และเปิด collection Iconnex Live ก่อนลบออกจากทุกฉาก');
-        }
-        if (this.state.stream.active || this.state.record.active) throw new Error('หยุดไลฟ์หรืออัดก่อนลบอุปกรณ์');
-        const dev = this.deviceList(a.kind).list.find((d) => d.id === a.id);
-        if (!dev) return;
-        await this.installer.removeInputEverywhere(dev.obs);
-        if ((await this.installer.inputNames()).has(dev.obs)) {
-          throw new Error('OBS ยังมี Source นี้อยู่ ตรวจรายการ Sources แล้วลองลบอีกครั้ง');
-        }
-      });
-    }
-    const { owner, k, list } = this.deviceList(a.kind);
-    const dev = list.find((d) => d.id === a.id);
-    if (!dev) return;
-    owner[k.list] = list.filter((d) => d !== dev);
-    try { this.saveDevices(a.kind); }
-    catch (error) { owner[k.list] = list; throw error; }
-    const { station } = this.store;
-    if (station.mixerChannels.some((c) => c.input === dev.obs)) {
-      station.mixerChannels = station.mixerChannels.filter((c) => c.input !== dev.obs);
-      this.store.saveStation();
-    }
-    await this.applyDevices();
-  }
-
-  /** Talk boxes: count 1–4, what each box shows (swapping when taken), its speaker, name plates on/off. */
-  async talkChange(a) {
-    const talk = this.store.show.talk;
-    const before = JSON.stringify(talk);
-    if (a.count != null) {
-      const n = Math.round(Number(a.count));
-      if (!(n >= 1 && n <= TALK_MAX)) throw new Error(`จำนวนกรอบต้องเป็น 1–${TALK_MAX}`);
-      talk.count = n;
-    }
-    if (typeof a.names === 'boolean') talk.names = a.names;
-    if (a.box) {
-      const i = Number(a.box.index);
-      if (!(i >= 0 && i < TALK_MAX)) throw new Error('ไม่พบกรอบนี้');
-      const box = talk.boxes[i];
-      if (a.box.src !== undefined) {
-        const valid = a.box.src === null || this.layoutSources().includes(a.box.src);
-        if (!valid) throw new Error('ไม่พบกล้องหรือแขกนี้');
-        // Each source has one picture in Talk: taking one that another box shows swaps them.
-        const shown = this.layout().talk.map((b) => b.kind && `${b.kind}:${b.id}`);
-        const j = shown.indexOf(a.box.src);
-        if (a.box.src && j >= 0 && j !== i) talk.boxes[j].src = shown[i] || null;
-        box.src = a.box.src;
-      }
-      if (a.box.speakerId !== undefined) {
-        if (a.box.speakerId !== null && !this.store.show.speakers.some((sp) => sp.id === a.box.speakerId)) throw new Error('ไม่พบผู้พูด');
-        box.speakerId = a.box.speakerId;
-      }
-    }
-    if (JSON.stringify(talk) === before) return;
-    this.showSaved();
-    if (this.state.installed) {
-      const { station, show } = this.store;
-      await this.queueDevices(() => this.installer.applyTalkLayout(this.layout(), station.devices.cameras, show.guests));
-    }
-  }
-
-  layoutSources() {
-    return [...this.store.station.devices.cameras.map((c) => `camera:${c.id}`), ...(this.store.show.guests || []).map((g) => `guest:${g.id}`)];
-  }
-
-  /** Mic processing for IX mics: gain, noise suppression, compressor preset, sync offset. */
-  async mixerFx(a) {
-    const channel = this.state.audio.find((c) => c.name === a.input);
-    if (!channel?.fx) throw new Error('ปรับเสียงได้เฉพาะไมค์ที่เพิ่มในหน้าอุปกรณ์');
-    const sourceName = a.input;
-    if (a.gain != null) {
-      const db = Number(a.gain);
-      if (!Number.isFinite(db) || db < -30 || db > 30) throw new Error('Gain ต้องอยู่ระหว่าง −30 ถึง +30 dB');
-      await this.obs.call('SetSourceFilterSettings', { sourceName, filterName: FX.gain, filterSettings: { db }, overlay: true });
-    }
-    if (typeof a.noise === 'boolean') {
-      await this.obs.call('SetSourceFilterEnabled', { sourceName, filterName: FX.noise, filterEnabled: a.noise });
-    }
-    if (a.comp != null) {
-      if (!['off', 'speech', 'strong'].includes(a.comp)) throw new Error('โหมด Compressor ไม่ถูกต้อง');
-      if (a.comp !== 'off') await this.obs.call('SetSourceFilterSettings', { sourceName, filterName: FX.comp, filterSettings: COMP_PRESETS[a.comp], overlay: true });
-      await this.obs.call('SetSourceFilterEnabled', { sourceName, filterName: FX.comp, filterEnabled: a.comp !== 'off' });
-    }
-    if (a.sync != null) {
-      const ms = Math.round(Number(a.sync));
-      if (!Number.isFinite(ms) || ms < 0 || ms > 2000) throw new Error('ชดเชยเสียงได้ 0–2000 ms');
-      await this.obs.call('SetInputAudioSyncOffset', { inputName: sourceName, inputAudioSyncOffset: ms });
-    }
-    await this.refreshFx(sourceName);
-  }
-
   installContext() {
     return {
       overlayUrl: this.urls.overlay,
@@ -1557,8 +1116,12 @@ export class Live {
     }
     const micNames = new Set(micList.map((m) => m.obs));
     const mics = this.state.audio.filter((a) => micNames.has(a.name));
-    const silent = mics.filter((m) => m.muted || Math.max(-60, ...(this.levels[m.name] || [])) <= -59).map((m) => m.label);
-    ok('ไมค์มีสัญญาณ', mics.length > 0 && silent.length === 0, mics.length === 0 ? 'ยังไม่มีไมค์' : silent.length ? `${silent.join(', ')} ไม่มีเสียง` : 'ผ่าน', true);
+    // Muted and silent need different fixes (press unmute vs check the cable), so say which.
+    const muted = mics.filter((m) => m.muted).map((m) => m.label);
+    const silent = mics.filter((m) => !m.muted && Math.max(-60, ...(this.levels[m.name] || [])) <= -59).map((m) => m.label);
+    const micNote = mics.length === 0 ? 'ยังไม่มีไมค์'
+      : [muted.length && `${muted.join(', ')} ปิดเสียงอยู่`, silent.length && `${silent.join(', ')} ไม่มีสัญญาณ`].filter(Boolean).join(' · ') || 'ผ่าน';
+    ok('ไมค์มีสัญญาณ', mics.length > 0 && !muted.length && !silent.length, micNote, true);
     try {
       const { streamServiceSettings: s } = await this.obs.call('GetStreamServiceSettings');
       const set = !!(s && (s.key || s.server || s.service));

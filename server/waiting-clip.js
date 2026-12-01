@@ -25,27 +25,33 @@ function discard(file) {
   if (FILE.test(file)) return rm(path.join(DIR, file), { force: true }).catch(() => {});
 }
 
-function savePlaylist(store, clips, booth = store.show.booth) {
+function savePlaylist(store, clips, booth = store.show.booth, rundown = store.show.rundown) {
   const previous = store.show.waitingClips;
   const previousBooth = store.show.booth;
+  const previousRundown = store.show.rundown;
   store.show.waitingClips = clips;
   if (booth) store.show.booth = booth;
+  if (rundown) store.show.rundown = rundown;
   try {
     store.saveShow();
   } catch (error) {
     store.show.waitingClips = previous;
     store.show.booth = previousBooth;
+    store.show.rundown = previousRundown;
     throw error;
   }
 }
 
-export function removeWaitingClip(store, file) {
+/** Resolves false if the clip is not in the library, true once its file is gone. */
+export async function removeWaitingClip(store, file) {
   const clips = store.show.waitingClips;
   if (!clips.some((clip) => clip.file === file)) return false;
-  const booth = store.show.booth;
-  const next = booth && { ...booth, loop: booth.loop.filter((name) => name !== file), inserts: booth.inserts.filter((name) => name !== file) };
-  savePlaylist(store, clips.filter((clip) => clip.file !== file), next);
-  discard(file);
+  const { booth, rundown } = store.show;
+  const nextBooth = booth && { ...booth, loop: booth.loop.filter((name) => name !== file), inserts: booth.inserts.filter((name) => name !== file) };
+  // A rundown step pointing at a deleted clip would block every later rundown start.
+  const nextRundown = rundown && { ...rundown, steps: rundown.steps.filter((step) => step.type !== 'clip' || step.file !== file) };
+  savePlaylist(store, clips.filter((clip) => clip.file !== file), nextBooth, nextRundown);
+  await discard(file);
   return true;
 }
 

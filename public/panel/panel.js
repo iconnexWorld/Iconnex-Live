@@ -1406,8 +1406,20 @@
     const pre = `<div class="card"><div class="card-title">${stepNo(4, pf && pf.every((c) => c.status === 'ok'))}<div class="t"><b>เช็กก่อนไลฟ์</b><span>ข้อที่ไม่ผ่านจะเตือน แต่ยังไลฟ์ได้</span></div><button class="btn sm ghost" data-act="preflight">ตรวจอีกครั้ง</button></div>
       ${pf ? pf.map((c) => `<div class="check"><i class="${c.status}"></i><span>${esc(c.label)}</span><span class="n ${c.status}">${esc(c.note)}</span></div>`).join('') : '<div class="empty">กำลังตรวจ…</div>'}</div>`;
 
-    const s = S.show.brand.socials;
-    const brand = `<div class="card"><div class="card-title"><div class="t"><b>Brand Kit</b><span>แสดงบนหน้า Ending · ไม่ต้องเปลี่ยนทุกไลฟ์</span></div></div>
+    const b = S.show.brand;
+    const s = b.socials;
+    const brandLogo = (slot, label, onBlue) => {
+      const file = b.logos?.[slot];
+      return `<div class="brand-logo"><label class="logo${onBlue ? ' on-blue' : ''}" title="แตะเพื่ออัปโหลด${label}"><img src="/brand/${slot}.png?v=${encodeURIComponent(file || 'default')}" alt="${label}"><input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" data-logo="brand/${slot}" aria-label="อัปโหลด${label}"></label>
+        <span>${label}</span>${file ? `<button class="btn sm ghost" data-act="brandLogoReset" data-v="${slot}">ใช้โลโก้เดิม</button>` : ''}</div>`;
+    };
+    const brand = `<div class="card brand-kit" style="--brand:${esc(b.blue)}"><div class="card-title"><div class="t"><b>Brand Kit</b><span>ชื่อ สี และโลโก้บนทุกฉาก · ไม่ต้องเปลี่ยนทุกไลฟ์</span></div></div>
+      <label class="field"><span>ชื่อแบรนด์</span><input type="text" data-brand-field="name" value="${esc(b.name)}" maxlength="60"></label>
+      <label class="field"><span>Tagline</span><input type="text" data-brand-field="tagline" value="${esc(b.tagline)}" maxlength="160"></label>
+      <label class="field"><span>สีหลัก</span><span class="brand-color"><input type="color" data-brand-field="blue" value="${esc(b.blue)}" aria-label="เลือกสีหลัก"><code>${esc(b.blue)}</code></span></label>
+      <div class="field"><span>โลโก้ · PNG/SVG พื้นโปร่งใส แตะกรอบเพื่อเปลี่ยน</span><div class="brand-logos">
+        ${brandLogo('mark-white', 'สัญลักษณ์ สีขาว', true)}${brandLogo('wordmark-white', 'ตัวอักษร สีขาว', true)}
+        ${brandLogo('mark-blue', 'สัญลักษณ์ สีแบรนด์', false)}${brandLogo('wordmark-blue', 'ตัวอักษร สีแบรนด์', false)}</div></div>
       <label class="field"><span>Facebook</span><input type="text" data-brand="facebook" value="${esc(s.facebook)}"></label>
       <label class="field"><span>LINE OA</span><input type="text" data-brand="line" value="${esc(s.line)}" placeholder="@lineid"></label>
       <label class="field"><span>เว็บไซต์</span><input type="text" data-brand="website" value="${esc(s.website)}"></label>
@@ -1461,6 +1473,9 @@
     if (!b || b.disabled) return;
     const v = b.dataset.v;
     switch (b.dataset.act) {
+      case 'brandLogoReset':
+        act('brand', { patch: { resetLogo: v } }).then((ok) => ok && toast('กลับไปใช้โลโก้เดิมแล้ว'));
+        break;
       case 'rundownTrim':
         openClipRange(Number(v));
         break;
@@ -1841,6 +1856,7 @@
     else if (el.dataset.event) run(`event:${el.dataset.event}`, () => act('event', { patch: { [el.dataset.event]: value } }));
     else if (el.dataset.client) run(`client:${el.dataset.client}`, () => act('client', { patch: { [el.dataset.client]: value } }));
     else if (el.dataset.brand) run(`brand:${el.dataset.brand}`, () => act('brand', { patch: { socials: { [el.dataset.brand]: value } } }));
+    else if (el.dataset.brandField && (value.trim() || el.dataset.brandField === 'tagline')) run(`brand-field:${el.dataset.brandField}`, () => act('brand', { patch: { [el.dataset.brandField]: value } }));
     else if (el.dataset.pname) run(`partner:${el.dataset.pname}`, () => act('partnerUpdate', { id: el.dataset.pname, name: value }));
     else if (el.hasAttribute('data-lts') && immediate) act('lowerThirdSeconds', { seconds: Number(el.value) });
   }

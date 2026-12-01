@@ -7,7 +7,7 @@ import { isIP } from 'node:net';
 import { timingSafeEqual, createHash } from 'node:crypto';
 import { exec, spawn } from 'node:child_process';
 import QRCode from 'qrcode';
-import { Store, ROOT, BRAND_DIR, PARTNER_DIR, TEMPLATE_DIR, SCENE_MUSIC_DIR, newId, removePartnerLogo } from './store.js';
+import { Store, ROOT, BRAND_DIR, PARTNER_DIR, TEMPLATE_DIR, SCENE_MUSIC_DIR, BRAND_SLOTS, newId, removePartnerLogo } from './store.js';
 import { ObsClient } from './obs.js';
 import { Hub } from './hub.js';
 import { Live } from './live.js';
@@ -28,6 +28,8 @@ const MIME = {
   '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.ico': 'image/x-icon', '.gif': 'image/gif'
 };
 const IMAGE_EXT = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '.webp', 'image/svg+xml': '.svg' };
+// Uploaded logos (SVG included) must never run script on the panel's origin.
+const LOGO_HEADERS = { 'Content-Security-Policy': "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'none'; sandbox", 'X-Content-Type-Options': 'nosniff', 'Content-Disposition': 'inline' };
 
 const store = new Store();
 const obs = new ObsClient();
@@ -186,7 +188,14 @@ async function handle(req, res) {
     const dir = FONT_DIRS.find((d) => fs.existsSync(path.join(d, name)));
     return dir ? sendFile(res, path.join(dir, name), 'public, max-age=31536000') : sendJson(res, 404, { error: 'font not found' });
   }
-  if (p.startsWith('/brand/')) return sendFile(res, inside(BRAND_DIR, p.slice(7)) || '', 'no-cache');
+  if (p.startsWith('/brand/')) {
+    // An uploaded Brand Kit logo replaces the built-in file at the same URL, so overlays need no change.
+    const slot = /^([a-z-]+)\.png$/.exec(p.slice(7))?.[1];
+    const uploaded = BRAND_SLOTS.includes(slot) && store.show.brand.logos?.[slot];
+    const file = uploaded && inside(PARTNER_DIR, uploaded);
+    if (file && fs.existsSync(file)) return sendFile(res, file, 'no-cache', LOGO_HEADERS);
+    return sendFile(res, inside(BRAND_DIR, p.slice(7)) || '', 'no-cache');
+  }
   if (p.startsWith('/templates/')) {
     return sendFile(res, inside(TEMPLATE_DIR, p.slice(11)) || '', 'no-cache');
   }
@@ -195,8 +204,7 @@ async function handle(req, res) {
     const uploaded = inside(PARTNER_DIR, name);
     const templateLogo = /^demo-[a-z-]+\.svg$/.test(name) && path.join(TEMPLATE_DIR, 'partner-logos', name);
     const file = uploaded && fs.existsSync(uploaded) ? uploaded : templateLogo;
-    // Uploaded logos (SVG included) must never run script on the panel's origin.
-    return sendFile(res, file || '', 'no-cache', { 'Content-Security-Policy': "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'none'; sandbox", 'X-Content-Type-Options': 'nosniff', 'Content-Disposition': 'inline' });
+    return sendFile(res, file || '', 'no-cache', LOGO_HEADERS);
   }
   if (p.startsWith('/media/waiting/') && ['GET', 'HEAD'].includes(req.method)) {
     if (!isPanel && !isOverlay) return sendJson(res, 401, { error: 'unauthorized' });
@@ -333,8 +341,9 @@ async function handle(req, res) {
       if (live.booth.busy || live.booth.current?.clip.file === waitingClip[1]) {
         return sendJson(res, 409, { error: 'รอให้คลิปหยุดเล่นก่อนลบ' });
       }
-      if (!removeWaitingClip(store, waitingClip[1])) return sendJson(res, 404, { error: 'ไม่พบคลิปนี้' });
+      if (!await removeWaitingClip(store, waitingClip[1])) return sendJson(res, 404, { error: 'ไม่พบคลิปนี้' });
       hub.changed();
+      await live.clearMissingMedia();
       return sendJson(res, 200, { ok: true });
     }
     if (p === '/api/pairing' && req.method === 'GET') return sendJson(res, 200, { nets: await pairing() });
@@ -418,9 +427,13 @@ async function handle(req, res) {
       return res.end(buf);
     }
     // Partner, event and client logos all live in PARTNER_DIR and are served from /media/partners/.
-    const logo = p.match(/^\/api\/(?:partners\/([\w-]+)|(event|client))\/logo$/);
+    const logo = p.match(/^\/api\/(?:partners\/([\w-]+)|(event|client)|brand\/([a-z-]+))\/logo$/);
     if (logo && req.method === 'POST') {
-      const owner = () => (logo[2] ? store.show[logo[2]] : store.show.partners.find((x) => x.id === logo[1]));
+      const brandSlot = logo[3];
+      // Brand logos live in show.brand.logos[slot]; a getter/setter pair lets them share the upload path below.
+      const brandOwner = (logos) => logos && { get logo() { return logos[brandSlot]; }, set logo(file) { logos[brandSlot] = file || ''; } };
+      const owner = () => brandSlot ? (BRAND_SLOTS.includes(brandSlot) ? brandOwner(store.show.brand.logos) : null)
+        : logo[2] ? store.show[logo[2]] : store.show.partners.find((x) => x.id === logo[1]);
       if (!owner()) return sendJson(res, 404, { error: 'ไม่พบ Partner' });
       const ext = IMAGE_EXT[(req.headers['content-type'] || '').split(';')[0]];
       if (!ext) return sendJson(res, 415, { error: 'รองรับ PNG, JPG, WEBP, SVG' });
@@ -429,7 +442,7 @@ async function handle(req, res) {
       if (!partner) return sendJson(res, 404, { error: 'ไม่พบ Partner' });
       if (!validLogo(buf, ext)) return sendJson(res, 400, { error: 'ไฟล์โลโก้ไม่ตรงกับชนิดรูปภาพ' });
       const previous = partner.logo;
-      const file = `${logo[2] || partner.id}-${Date.now()}-${newId()}${ext}`;
+      const file = `${brandSlot ? 'brand-' + brandSlot : logo[2] || partner.id}-${Date.now()}-${newId()}${ext}`;
       fs.writeFileSync(path.join(PARTNER_DIR, file), buf);
       partner.logo = file;
       try { store.saveShow(); }
@@ -440,6 +453,8 @@ async function handle(req, res) {
       }
       removePartnerLogo(store.show, previous);
       hub.changed();
+      // Same URL, new picture: reload the OBS pages so they drop the cached logo.
+      if (brandSlot) await live.reloadOverlays().catch(() => {});
       return sendJson(res, 200, { ok: true, logo: file });
     }
     return sendJson(res, 404, { error: 'not found' });
