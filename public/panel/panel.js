@@ -1074,7 +1074,17 @@
       // copy of `until` differs by a few ms from the instant local one
       const bar = on ? `<i class="ltbar" style="--dur:${sh.lowerThirdSeconds}s"></i>` : '';
       return `<button class="speaker ${on ? 'on' : ''}" data-act="lt" data-v="${p.id}" ${ready() ? '' : 'disabled'}><span class="who"><b>${esc(p.name)}</b><span>${esc(p.role)}</span></span><span class="st">${on ? 'บนจอ · แตะเพื่อซ่อน' : 'ขึ้นป้าย'}</span>${bar}</button>`;
-    }).join('') : `<div class="empty">ยังไม่มีผู้พูด</div><button class="btn ghost" data-act="goto" data-v="info">เพิ่มผู้พูดในแท็บข้อมูลไลฟ์</button>`;
+    }).join('') : '<div class="empty">ยังไม่มีผู้พูด</div>';
+    // Edit names right here on the first page; each field saves while typing like the setup fields.
+    const spRows = sh.speakers.map((p, i) => `<div class="sp-row"><span class="no">${i + 1}</span>
+        <input type="text" data-spf="name" data-id="${esc(p.id)}" value="${esc(p.name)}" maxlength="80" placeholder="ชื่อ" aria-label="ชื่อผู้พูด ${i + 1}">
+        <input type="text" data-spf="role" data-id="${esc(p.id)}" value="${esc(p.role)}" maxlength="120" placeholder="ตำแหน่ง · บริษัท" aria-label="ตำแหน่งผู้พูด ${i + 1}">
+        <button class="btn icon ghost" data-act="spDel" data-v="${esc(p.id)}" aria-label="ลบ ${esc(p.name)}">${icon(IC.trash, 18)}</button></div>`).join('');
+    const ltPane = ui.ltEdit
+      ? `<div class="lt-head"><b>แก้ชื่อ · ตำแหน่ง</b><button class="btn sm" data-act="ltEdit">เสร็จ</button></div>
+        <span class="small muted">พิมพ์แล้วบันทึกเอง ขึ้นป้ายชื่อ สไลด์รอ และกรอบสนทนาทันที</span>
+        <div class="sp-rows">${spRows}</div><button class="btn sm ghost" data-act="spAddInline">+ เพิ่มผู้พูด</button>`
+      : `<div class="lt-head"><span class="small muted">แตะชื่อเพื่อขึ้นป้าย · ซ่อนเองใน ${sh.lowerThirdSeconds} วินาที</span><button class="btn sm ghost" data-act="ltEdit">${icon(IC.edit, 16)} แก้ชื่อ</button></div>${speakers}`;
     const ov = sh.overlays;
     const ovRow = (key, label, sub = '') => `<button class="ov-row" data-act="overlay" data-v="${key}" data-on="${ov[key] ? 0 : 1}"><span>${label}${sub ? `<small>${sub}</small>` : ''}</span>${sw(ov[key])}</button>`;
     const partnerSub = sh.partners.filter((p) => p.on).length ? (sh.partnerMode === 'bar' ? 'แบบ Bar ด้านล่าง' : 'แบบ Card มุมจอ') : 'ยังไม่มี Partner';
@@ -1093,7 +1103,7 @@
     }).join('');
     paint('secTools', `
       <div class="seg">${[['lt', 'ป้ายชื่อ'], ['cmt', 'คอมเมนต์'], ['talk', 'จัดจอ'], ['ov', 'Overlay'], ['text', 'ข้อความ']].map(([id, t]) => `<button class="${ui.tool === id ? 'on' : ''}" data-act="tool" data-v="${id}">${t}</button>`).join('')}</div>
-      <div class="pane pane-lt"><span class="small muted">แตะชื่อเพื่อขึ้นป้าย · ซ่อนเองใน ${sh.lowerThirdSeconds} วินาที</span>${speakers}</div>
+      <div class="pane pane-lt">${ltPane}</div>
       ${commentPane()}
       <div class="pane pane-ov">
         <div>${ovRow('logo', 'โลโก้ช่อง')}${ovRow('badge', 'ป้าย LIVE + นาฬิกา')}${ovRow('partner', 'Partner', partnerSub)}${ovRow('ticker', 'Ticker', tickerSub)}${ovRow('qr', 'Promo QR', qrSub)}</div>
@@ -1113,6 +1123,8 @@
         <label class="field"><span>หัวข้อย่อย (Presentation)</span><input type="text" data-info="subtopic" value="${esc(sh.info.subtopic)}" placeholder="ชื่อสไลด์หรือหัวข้อที่กำลังพูด"></label>
         <label class="field"><span>ข้อความ Ticker · คั่นหลายข้อความด้วย |</span><input type="text" data-info="ticker" value="${esc(sh.info.ticker)}" placeholder="เช่น ลงทะเบียนสัมมนาฟรีได้ที่ LINE OA"></label>
       </div>`);
+    const added = ui.focusSpeaker && document.querySelector(`[data-spf="name"][data-id="${ui.focusSpeaker}"]`);
+    if (added) { ui.focusSpeaker = null; added.focus(); added.select(); }
   }
 
   // Viewer comments: copy one from the live chat, put it on screen, hide it when done.
@@ -1263,7 +1275,7 @@
           <button class="btn sm ghost" data-act="goto" data-v="settings">เลือกอุปกรณ์</button></div></div>
         <div class="card setup-card"><h3>ผู้พูด</h3>
           <span class="small">${sh.speakers.length ? `${sh.speakers.length} คน · รายชื่ออยู่ในแท็บป้ายชื่อ` : 'ยังไม่มีผู้พูด'}</span>
-          <div class="row wrap"><button class="btn sm" data-act="spAddHere">+ เพิ่มผู้พูด</button><button class="btn sm ghost" data-act="goto" data-v="info">แก้ชื่อและตำแหน่ง</button></div></div>
+          <div class="row wrap"><button class="btn sm" data-act="spAddHere">+ เพิ่มผู้พูด</button><button class="btn sm ghost" data-act="ltEditOpen">แก้ชื่อและตำแหน่ง</button></div></div>
         <div class="card setup-card"><h3>คลิป · ลำดับรายการ</h3>
           <span class="small">${clips.length ? `คลัง ${clips.length} คลิป` : 'ยังไม่มีคลิป'}</span>
           <button class="btn sm ghost" data-act="goto" data-v="info">จัดการคลังคลิป</button>
@@ -1814,6 +1826,18 @@
         break;
       }
       case 'logoClear': act(v, { patch: { logo: '' } }); break;
+      case 'ltEdit': ui.ltEdit = !ui.ltEdit; break;
+      case 'ltEditOpen':
+        Object.assign(ui, { tab: 'live', ptab: 'scene', tool: 'lt', ltEdit: true });
+        onTab();
+        render();
+        $('secTools')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        break;
+      case 'spAddInline': {
+        const result = await act('speakerAdd', { name: 'ผู้พูดใหม่', role: '' });
+        if (result?.id) ui.focusSpeaker = result.id; // focused by renderTools once the server state includes it
+        break;
+      }
       case 'spAddHere': {
         const result = await act('speakerAdd', { name: 'ผู้พูดใหม่', role: '' });
         if (!result?.id) break;
@@ -1921,6 +1945,8 @@
     else if (el.dataset.client) run(`client:${el.dataset.client}`, () => act('client', { patch: { [el.dataset.client]: value } }));
     else if (el.dataset.brand) run(`brand:${el.dataset.brand}`, () => act('brand', { patch: { socials: { [el.dataset.brand]: value } } }));
     else if (el.dataset.brandField && (value.trim() || el.dataset.brandField === 'tagline')) run(`brand-field:${el.dataset.brandField}`, () => act('brand', { patch: { [el.dataset.brandField]: value } }));
+    // An emptied name is not saved, so a blank name tag never goes on screen.
+    else if (el.dataset.spf && (el.dataset.spf === 'role' || value.trim())) run(`sp:${el.dataset.id}:${el.dataset.spf}`, () => act('speakerUpdate', { id: el.dataset.id, [el.dataset.spf]: value.trim() }));
     else if (el.dataset.pname) run(`partner:${el.dataset.pname}`, () => act('partnerUpdate', { id: el.dataset.pname, name: value }));
     else if (el.hasAttribute('data-lts') && immediate) act('lowerThirdSeconds', { seconds: Number(el.value) });
   }
