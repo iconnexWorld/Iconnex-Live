@@ -35,6 +35,10 @@
   .ui { display: inline-block; padding: 0 8px; border-radius: 6px; background: var(--mist); border: 1px solid var(--line); font-weight: 600; font-size: 14px; color: var(--ink); white-space: nowrap; }
   .ui.blue { background: var(--blue); border-color: var(--blue); color: #fff; }
   .ui.amber { background: var(--amber-bg); border-color: #FCD34D; color: var(--amber); }
+  .check-title { margin: 28px 0 2px; font-size: 20px; }
+  ul.check { margin: 8px 0 0; padding: 0; list-style: none; }
+  ul.check li { position: relative; padding: 6px 0 6px 30px; font-size: 15px; line-height: 1.5; }
+  ul.check li::before { content: ''; position: absolute; left: 0; top: 9px; width: 16px; height: 16px; border: 2px solid var(--line); border-radius: 4px; }
   .note { margin-top: 14px; padding: 12px 16px; border-radius: 12px; background: var(--amber-bg); color: #78350F; font-size: 15px; }
 
   /* control panel diagram */
@@ -68,10 +72,12 @@
 
   section { scroll-margin-top: 64px; }
   /* Phone + iPad: one swipeable row instead of wrapped rows covering the page */
-  @media (max-width: 1080px) {
-    nav.jump { flex-wrap: nowrap; overflow-x: auto; margin: 0 -24px; padding: 10px 24px; scrollbar-width: none; -webkit-mask-image: linear-gradient(90deg, #000 88%, transparent); mask-image: linear-gradient(90deg, #000 88%, transparent); }
+  /* Swipe row only once the 10 chips stop fitting on one line; edges fade only on the side with more chips. */
+  @media (max-width: 940px) {
+    nav.jump { --fl: 0px; --fr: 40px; flex-wrap: nowrap; overflow-x: auto; margin: 0 -24px; padding: 10px 24px; scrollbar-width: none; scroll-padding-inline: 24px;
+      -webkit-mask-image: linear-gradient(90deg, transparent, #000 var(--fl), #000 calc(100% - var(--fr)), transparent); mask-image: linear-gradient(90deg, transparent, #000 var(--fl), #000 calc(100% - var(--fr)), transparent); }
     nav.jump::-webkit-scrollbar { display: none; }
-    nav.jump a { flex: none; padding: 8px 14px; }
+    nav.jump a { flex: none; display: inline-flex; align-items: center; min-height: 40px; padding: 0 16px; border-radius: 20px; }
   }
   @media (max-width: 760px) {
     body { font-size: 16px; }
@@ -80,7 +86,7 @@
     header.top img { width: 44px; height: 44px; }
     header.top h1 { font-size: 22px; }
     header.top button { display: none; }
-    nav.jump { margin: 0 -16px; padding-inline: 16px; }
+    nav.jump { margin: 0 -16px; padding-inline: 16px; scroll-padding-inline: 16px; }
     section { padding-top: 32px; scroll-margin-top: 58px; }
     h2 { font-size: 22px; }
     .card { padding: 14px 16px; }
@@ -254,6 +260,40 @@
       <div class="card"><h3><span class="num">2</span>Partner</h3><p>เพิ่มชื่อ + แตะกรอบเพื่ออัปโหลดโลโก้<br>ตั้ง <span class="ui blue">Main Partner</span> ได้ 1 ราย</p></div>
       <div class="card"><h3><span class="num">3</span>เช็กก่อนไลฟ์</h3><p>แท็บ <span class="ui">ตั้งค่า</span> → ให้เป็นจุดเขียวทั้งหมด<br>Stream Key ตั้งใน OBS ตามปกติ</p></div>
     </div>
+    <h3 class="check-title">เช็กลิสต์ก่อนออกอากาศ</h3>
+    <p class="sub">ไล่ทีละข้อในวันงาน ก่อนกดเริ่มไลฟ์ · กด <span class="ui">พิมพ์ / PDF</span> ด้านบนเพื่อพิมพ์ไปติ๊ก</p>
+    <div class="grid g2">
+      <div class="card"><h3>ภาพ</h3><ul class="check">
+        <li>กล้องทุกตัวเลือกไว้ในการ์ด “อุปกรณ์ของเครื่องนี้” และขึ้นภาพจริงใน OBS</li>
+        <li>เปิดครบ 7 Scene ทีละฉาก โลโก้ ข้อความ และ QR ถูกต้อง ไม่ล้นขอบ</li>
+        <li>จอแชร์ (ฉากนำเสนอ) ขึ้นภาพเครื่องที่ใช้จริง</li>
+      </ul></div>
+      <div class="card"><h3>เสียง</h3><ul class="check">
+        <li>ไมค์ทุกตัวมีสัญญาณใน Mixer และไม่ได้ปิดเสียงค้าง</li>
+        <li>เพลงประจำฉาก (ช่วงรอ ช่วงพัก ฉากจบ) ดังขึ้นและเฟดออกตอนเปลี่ยนฉาก</li>
+        <li>กด <span class="ui amber">Safe</span> แล้วไมค์เงียบจริง กดอีกครั้งแล้วกลับมา</li>
+      </ul></div>
+      <div class="card"><h3>จอมือถือ / iPad</h3><ul class="check">
+        <li>สแกน QR แล้วต่อได้ ใช้ Wi‑Fi วงเดียวกับคอม</li>
+        <li>จอดูไลฟ์บนมือถือขึ้นภาพ และเปลี่ยนฉากจากมือถือได้</li>
+        <li>เสียบสายชาร์จ ปิดโหมดประหยัดพลังงานและล็อกจออัตโนมัติ</li>
+      </ul></div>
+      <div class="card"><h3>จอบูธ</h3><ul class="check">
+        <li>คลิปวนบนจอบูธเล่นต่อเนื่อง หยุดแล้วขึ้นโลโก้</li>
+        <li>จอบูธเป็นคนละ Scene กับ Program ภาพจอบูธไม่โผล่ในไลฟ์</li>
+        <li>เสียงคลิปจอบูธไม่ปนเข้าไลฟ์ (ฟังจากไฟล์ที่อัดซ้อม)</li>
+      </ul></div>
+      <div class="card"><h3>การบันทึก OBS</h3><ul class="check">
+        <li>กด <span class="ui">อัดวิดีโอการซ้อม</span> สักครู่ แล้วเปิดไฟล์ดูทั้งภาพและเสียง</li>
+        <li>พื้นที่ดิสก์ในแท็บ <span class="ui">ตั้งค่า</span> เป็นจุดเขียว</li>
+        <li>ใส่ข้อมูลสตรีมใน OBS แล้ว (Settings → Stream)</li>
+      </ul></div>
+      <div class="card"><h3>ข้อมูลไลฟ์</h3><ul class="check">
+        <li>ชื่อและตำแหน่งผู้พูดเป็นชื่อจริง ไม่ใช่ชื่อตัวอย่าง</li>
+        <li>สแกน Promo QR ด้วยมือถือแล้วเปิดลิงก์ถูกหน้า</li>
+        <li>จบซ้อมแล้ว (แผงควบคุมไม่ขึ้น “กำลังซ้อม”)</li>
+      </ul></div>
+    </div>
   </section>
 
   <!-- 4.5 -->
@@ -319,6 +359,14 @@
     }
   }, { rootMargin: '-90px 0px -65% 0px' });
   for (const id of links.keys()) { const el = document.getElementById(id); if (el) spy.observe(el); }
+  const edges = () => {
+    const more = nav.scrollWidth - nav.clientWidth - nav.scrollLeft;
+    nav.style.setProperty('--fl', nav.scrollLeft > 2 ? '40px' : '0px');
+    nav.style.setProperty('--fr', more > 2 ? '40px' : '0px');
+  };
+  nav.addEventListener('scroll', edges, { passive: true });
+  addEventListener('resize', edges);
+  edges();
 </script>
 </body>
 </html>
