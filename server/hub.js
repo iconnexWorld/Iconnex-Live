@@ -31,7 +31,11 @@ export class Hub {
     });
     res.write('retry: 1500\n\n');
     // A phone that stopped reading (locked, off Wi-Fi) must not pile up data in memory: drop it, it reconnects.
-    const put = (text) => res.writableLength > 2 * 1024 * 1024 ? res.destroy() : res.write(text);
+    const put = (text) => {
+      if (res.destroyed || res.writableEnded) return;
+      if (res.writableLength > 2 * 1024 * 1024) res.destroy();
+      else res.write(text);
+    };
     const client = {
       role,
       write: (event, data) => put(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`),

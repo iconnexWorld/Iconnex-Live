@@ -8,6 +8,7 @@ import { serveMediaFile } from './media-file.js';
 
 export const FILE = /^[\da-f-]{36}\.(mp4|webm)$/;
 const TYPES = { mp4: 'video/mp4', webm: 'video/webm' };
+const MAX_CLIP_BYTES = 16 * 1024 ** 3;
 export const IMPORT_DIR = path.join(DATA_DIR, 'import-clips');
 
 async function validClip(location, ext) {
@@ -57,16 +58,29 @@ export async function removeWaitingClip(store, file) {
 }
 
 export async function uploadWaitingClip(req, store, waiting = true) {
-  const filename = decodeURIComponent(req.headers['x-ix-filename'] || '');
+  let rawName = '';
+  try { rawName = decodeURIComponent(req.headers['x-ix-filename'] || ''); } catch { throw new Error('ชื่อไฟล์ไม่ถูกต้อง'); }
+  const filename = rawName.split(/[\\/]/).pop();
   const ext = path.extname(filename).slice(1).toLowerCase();
   if (!Object.hasOwn(TYPES, ext)) throw new Error('รองรับคลิป MP4 หรือ WebM');
+  if (Number(req.headers['content-length']) > MAX_CLIP_BYTES) {
+    req.resume();
+    throw Object.assign(new Error('ไฟล์คลิปใหญ่เกิน 16 GB'), { statusCode: 413 });
+  }
 
   await mkdir(DIR, { recursive: true });
   const file = `${randomUUID()}.${ext}`;
   const location = path.join(DIR, file);
   try {
     req.setTimeout(120000, () => req.destroy());
-    await pipeline(req, fs.createWriteStream(location, { flags: 'wx' }));
+    await pipeline(req, async function* (chunks) {
+      let bytes = 0;
+      for await (const chunk of chunks) {
+        bytes += chunk.length;
+        if (bytes > MAX_CLIP_BYTES) throw Object.assign(new Error('ไฟล์คลิปใหญ่เกิน 16 GB'), { statusCode: 413 });
+        yield chunk;
+      }
+    }, fs.createWriteStream(location, { flags: 'wx' }));
     if (!await validClip(location, ext)) throw new Error('ไฟล์นี้ไม่ใช่คลิป MP4 หรือ WebM ที่รองรับ');
     const clip = { file, name: filename.slice(0, 240), ...(waiting ? {} : { waiting: false }) };
     savePlaylist(store, [...store.show.waitingClips, clip]);

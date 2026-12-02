@@ -251,32 +251,34 @@ export class LiveDevices extends LiveSync {
 
   async deviceRemove(a) {
     if (this.state.stream.active || this.state.record.active) throw new Error('ลบอุปกรณ์ระหว่างไลฟ์หรืออัดไม่ได้ · ปิดเสียงหรือเปลี่ยนกล้องแทน');
-    if (a.everywhere === true) {
-      await this.queueDevices(async () => {
+    const removed = await this.queueDevices(async () => {
+      if (this.state.stream.active || this.state.record.active) throw new Error('หยุดไลฟ์หรืออัดก่อนลบอุปกรณ์');
+      const { owner, k, list } = this.deviceList(a.kind);
+      const dev = list.find((d) => d.id === a.id);
+      if (!dev) return false;
+      if (a.everywhere === true) {
         if (!this.state.installed || !this.obs.status.connected) {
           throw new Error('เชื่อมต่อ OBS และเปิด collection Iconnex Live ก่อนลบออกจากทุกฉาก');
         }
-        if (this.state.stream.active || this.state.record.active) throw new Error('หยุดไลฟ์หรืออัดก่อนลบอุปกรณ์');
-        const dev = this.deviceList(a.kind).list.find((d) => d.id === a.id);
-        if (!dev) return;
         await this.installer.removeInputEverywhere(dev.obs);
         if ((await this.installer.inputNames()).has(dev.obs)) {
           throw new Error('OBS ยังมี Source นี้อยู่ ตรวจรายการ Sources แล้วลองลบอีกครั้ง');
         }
-      });
-    }
-    const { owner, k, list } = this.deviceList(a.kind);
-    const dev = list.find((d) => d.id === a.id);
-    if (!dev) return;
-    owner[k.list] = list.filter((d) => d !== dev);
-    try { this.saveDevices(a.kind); }
-    catch (error) { owner[k.list] = list; throw error; }
-    const { station } = this.store;
-    if (station.mixerChannels.some((c) => c.input === dev.obs)) {
-      station.mixerChannels = station.mixerChannels.filter((c) => c.input !== dev.obs);
-      this.store.saveStation();
-    }
-    await this.applyDevices();
+      }
+      owner[k.list] = list.filter((d) => d !== dev);
+      try { this.saveDevices(a.kind); }
+      catch (error) { owner[k.list] = list; throw error; }
+      const { station } = this.store;
+      if (station.mixerChannels.some((c) => c.input === dev.obs)) {
+        const previousMixer = station.mixerChannels;
+        station.mixerChannels = previousMixer.filter((c) => c.input !== dev.obs);
+        try { this.store.saveStation(); }
+        catch { station.mixerChannels = previousMixer; }
+      }
+      if (this.canSyncDevices()) await this.syncDeviceLists(this.store.station, this.store.show);
+      return true;
+    });
+    if (removed && this.canSyncDevices()) await this.refreshAudio();
   }
 
   /** Talk boxes: count 1–4, what each box shows (swapping when taken), its speaker, name plates on/off. */
@@ -291,7 +293,7 @@ export class LiveDevices extends LiveSync {
     if (typeof a.names === 'boolean') talk.names = a.names;
     if (a.box) {
       const i = Number(a.box.index);
-      if (!(i >= 0 && i < TALK_MAX)) throw new Error('ไม่พบกรอบนี้');
+      if (!Number.isInteger(i) || i < 0 || i >= talk.boxes.length) throw new Error('ไม่พบกรอบนี้');
       const box = talk.boxes[i];
       if (a.box.src !== undefined) {
         const valid = a.box.src === null || this.layoutSources().includes(a.box.src);
@@ -299,7 +301,7 @@ export class LiveDevices extends LiveSync {
         // Each source has one picture in Talk: taking one that another box shows swaps them.
         const shown = this.layout().talk.map((b) => b.kind && `${b.kind}:${b.id}`);
         const j = shown.indexOf(a.box.src);
-        if (a.box.src && j >= 0 && j !== i) talk.boxes[j].src = shown[i] || null;
+        if (a.box.src && j >= 0 && j !== i) talk.boxes[j].src = (i < shown.length ? shown[i] : box.src) || null;
         box.src = a.box.src;
       }
       if (a.box.speakerId !== undefined) {
@@ -308,7 +310,8 @@ export class LiveDevices extends LiveSync {
       }
     }
     if (JSON.stringify(talk) === before) return;
-    this.showSaved();
+    try { this.showSaved(); }
+    catch (error) { this.store.show.talk = JSON.parse(before); throw error; }
     if (this.state.installed) {
       const { station, show } = this.store;
       await this.queueDevices(() => this.installer.applyTalkLayout(this.layout(), station.devices.cameras, show.guests));

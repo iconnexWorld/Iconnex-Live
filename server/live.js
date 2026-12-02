@@ -2,9 +2,9 @@
 // requests, and mirrors OBS events back into state for every client.
 import fs from 'node:fs';
 import path from 'node:path';
-import { BOOTH_DECKS, BOOTH_OVERLAY, BOOTH_SCREEN, PRES_CAM_SCENE, SCENES, SRC, sceneById, sceneByObsName } from './scenes.js';
-import { Installer } from './installer.js';
-import { DEVICE_KINDS, speakingNow } from './devices.js';
+import { BOOTH_DECKS, BOOTH_OVERLAY, BOOTH_SCREEN, PRES_CAM_SCENE, REPLAY_SCENE, SCENES, SRC, canvasFor, normalizeFormat, sceneById, sceneByObsName } from './scenes.js';
+import { CIRCLE_MASK_MATTE, Installer } from './installer.js';
+import { DEVICE_KINDS } from './devices.js';
 import { SCENE_AUDIO_FADE_MS, SceneAudioFade } from './scene-audio.js';
 import { newId, presetMedia, removePartnerLogo, SCENE_MUSIC_DIR } from './store.js';
 import { sceneMusicTracks, sharedMusicTrack } from './scene-music.js';
@@ -12,6 +12,8 @@ import { isLocalHost } from './net.js';
 import { BoothPlayback } from './booth.js';
 import { startAutoRehearsal } from './rehearsal.js';
 import { Rundown, validateRundown } from './rundown.js';
+import { LiveChat } from './live-chat.js';
+import { ReplayController } from './replay.js';
 import { LiveDevices } from './live-devices.js';
 import { WAITING_AUDIO, customSceneId } from './live-sync.js';
 
@@ -34,10 +36,16 @@ export class Live extends LiveDevices {
     this.obs = obs;
     this.hub = hub;
     this.urls = urls; // { overlay(sceneId), transition }
-    this.installer = new Installer(obs, (id) => this.isManualScene(id));
+    this.installer = new Installer(obs, (id) => this.isManualScene(id), {
+      isRemote: () => !isLocalHost(store.station.obs.host),
+      maskUrl: (canvas, cam) => urls.circleMask?.(canvas, cam) || '',
+      format: () => store.show.format || '16:9'
+    });
     this.sceneAudio = new SceneAudioFade(obs);
     this.booth = new BoothPlayback(this);
     this.rundown = new Rundown(this);
+    this.chat = new LiveChat({ onChange: () => this.hub.changed() });
+    this.replay = new ReplayController(this);
     this.globalAudio = new Set();
     this.state = {
       obs: obs.status,
@@ -89,7 +97,9 @@ export class Live extends LiveDevices {
       await this.refreshAll().catch((e) => console.warn('[obs] refresh', e.message));
       await this.restoreVideoLayout();
       await this.booth.recover();
+      await this.replay.refresh().catch(() => {});
       await this.sceneAudio.recover(this.state.audio.map((channel) => channel.name));
+      await this.boothScreenAudio().catch(() => {});
       await this.queueDevices(() => this.syncSceneMusic());
       await this.clearMissingMedia();
       // Once per app start: reload overlay pages so OBS runs this version's code.
@@ -112,8 +122,11 @@ export class Live extends LiveDevices {
     });
     obs.on('disconnected', () => {
       this.sharedMusicReady = false;
+      this.installer.kinds = null;
       this.rundown.stop('OBS ขาดการเชื่อมต่อ · คืนการควบคุมแล้ว');
       this.booth.cancelPending();
+      this.booth.current = null;
+      this.replay.reset();
       this._currentTransition = this._transitions = null;
       this.collectionChanging = false;
       this.sceneRefresh++;
@@ -122,7 +135,7 @@ export class Live extends LiveDevices {
       this.events.record++;
       this.streamStarting = this.recordStarting = false;
       this.levels = {};
-      this.set({ installed: false, waitingInstalled: false, customScenes: [], sceneSources: [], audio: [], speaking: [], down: [], cameraConfigured: [], cameraFrames: {}, cameraOnAir: {} });
+      this.set({ installed: false, waitingInstalled: false, customScenes: [], sceneSources: [], audio: [], speaking: [], down: [], cameraConfigured: [], cameraFrames: {}, cameraOnAir: {}, stream: { active: false, timecode: '' }, record: { active: false, timecode: '' } });
     });
     obs.on('event', (type, data) => {
       if (type === 'CurrentSceneTransitionChanged') this._currentTransition = null;
@@ -133,7 +146,7 @@ export class Live extends LiveDevices {
     setInterval(() => this.poll(), 1000);
     setInterval(() => {
       const run = this.rundown.run;
-      if (run?.status === 'running' && run.steps[run.index]?.type === 'clip') void this.rundown.tick();
+      if (run?.status === 'running' && (run.steps[run.index]?.type === 'clip' || !run.entered)) void this.rundown.tick();
     }, 120);
     setInterval(() => {
       if (!this.levelsDirty) return;
@@ -151,6 +164,7 @@ export class Live extends LiveDevices {
   }
 
   sceneId(name, customScenes = this.state.customScenes) {
+    if (name === REPLAY_SCENE.obs) return REPLAY_SCENE.id;
     return sceneByObsName(name)?.id ?? BOOTH_DECKS.find((deck) => deck.obs === name)?.id
       ?? customScenes?.find((scene) => scene.obs === name)?.id ?? null;
   }
@@ -172,11 +186,11 @@ export class Live extends LiveDevices {
       const waitingClipAudio = audio.some((channel) => channel.name === WAITING_AUDIO && !channel.muted);
       const waitingClips = show.waitingClips?.filter((clip) => clip.waiting !== false);
       const library = new Set(show.waitingClips?.map((clip) => clip.file));
-      const boothScreen = { on: !!this.state.boothScreen?.on, clips: (show.booth?.loop || []).filter((file) => library.has(file)) };
+      const boothScreen = { on: !!this.state.boothScreen?.on, sound: !!(station.boothMonitor && !this.state.boothScreen?.muted), clips: (show.booth?.loop || []).filter((file) => library.has(file)) };
       const layout = this.layout();
       if (this.presentationCover) layout.pres = 'split';
       const { down, cameraFrames, cameraOnAir, speaking } = this.state;
-      return { show: { ...show, waitingClips, partners }, live: { program, preview, studio, lowerThird, comment, countdown, waitingClipAudio, waitingPlayback, down, cameraFrames, cameraOnAir, cameraRecovering: !!this.cameraNeedsRestore, presentationCover: this.presentationCover?.id ?? null, speaking, layout, manualScenes: station.manualScenes || [], booth: this.booth?.onAir() ?? null, boothScreen } };
+      return { show: { ...show, waitingClips, partners }, live: { program, preview, studio, lowerThird, comment, countdown, waitingClipAudio, waitingPlayback, down, cameraFrames, cameraOnAir, cameraRecovering: !!this.cameraNeedsRestore, presentationCover: this.presentationCover?.id ?? null, speaking, layout, manualScenes: station.manualScenes || [], booth: this.booth?.onAir() ?? null, boothScreen, replay: this.replay?.onAir() ?? null } };
     }
     const mixer = new Map(station.mixerChannels.map((channel) => [channel.input, channel]));
     const audio = this.state.audio.map((channel) => {
@@ -186,7 +200,7 @@ export class Live extends LiveDevices {
     const { customScenes = [], ...state } = this.state;
     return {
       show,
-      live: { ...state, sharedMusic: !!sharedMusicTrack(show.sceneMusic), videoRecovering: !!(this.cameraNeedsRestore || this.screenNeedsRestore || this.presentationNeedsRestore), audio, layout: this.layout(), booth: this.booth?.snapshot(), rundown: this.rundown?.snapshot() },
+      live: { ...state, sharedMusic: !!sharedMusicTrack(show.sceneMusic), videoRecovering: !!(this.cameraNeedsRestore || this.screenNeedsRestore || this.presentationNeedsRestore), audio, layout: this.layout(), booth: this.booth?.snapshot(), rundown: this.rundown?.snapshot(), chat: this.chat?.snapshot(), replay: this.replay?.snapshot() },
       limits: Object.fromEntries(Object.entries(DEVICE_KINDS).map(([k, v]) => [k, v.max])),
       scenes: [
         ...SCENES.map(({ id, th, en }) => ({ id, th, en, manual: this.isManualScene(id) })),
@@ -198,7 +212,8 @@ export class Live extends LiveDevices {
         boothMonitor: !!station.boothMonitor,
         httpPort: station.httpPort,
         music: this.store.musicFile()?.split(/[\\/]/).pop() || null,
-        presets: this.store.listPresets?.() || []
+        presets: this.store.listPresets?.() || [],
+        chat: { hasYtKey: !!station.chat?.ytApiKey, hasFbToken: !!station.chat?.fbToken }
       }
     };
   }
@@ -322,7 +337,14 @@ export class Live extends LiveDevices {
       if (cueWaiting) this.set({ waitingPlayback: null });
       // Clear the outgoing Browser Source playback before putting its monitor trim back at unity.
       if (cueWaiting && leavingWaiting && plan?.outgoing.includes(WAITING_AUDIO)) await sleep(90);
-      if (plan) await this.sceneAudio.levels([...plan.outgoing, ...plan.incoming], 0);
+      if (plan) {
+        const all = [...plan.outgoing, ...plan.incoming];
+        const done = await this.sceneAudio.levels(all, 0);
+        if (Array.isArray(done)) {
+          const missed = all.filter((name) => !done.includes(name));
+          if (missed.length) await this.sceneAudio.recover(missed).catch(() => {});
+        }
+      }
       if (wipe && overlap) await this.useTransition('cut_transition').catch(() => {});
     }
   }
@@ -363,15 +385,40 @@ export class Live extends LiveDevices {
   assertCanReplaceShow(what) {
     if (this.rundown?.active || this.rundown?.busy) throw Object.assign(new Error('หยุดลำดับรายการก่อนเปลี่ยนข้อมูล'), { statusCode: 409 });
     if (this.autoRehearsal) throw Object.assign(new Error('หยุดซ้อมอัตโนมัติก่อนเปลี่ยน Show Package'), { statusCode: 409 });
-    if (this.state.stream.active || this.state.record.active || this.state.install.running || this.deviceChange || this.booth?.busy || this.booth?.current) {
-      throw Object.assign(new Error(`${what}ได้เมื่อไม่ได้ไลฟ์ อัดวิดีโอ หรือติดตั้ง Scene`), { statusCode: 409 });
+    if (this.state.stream.active || this.state.record.active || this.state.install.running || this.deviceChange || this.booth?.busy || this.booth?.current || this.replay?.busy || this.replay?.playing) {
+      throw Object.assign(new Error(`${what}ได้เมื่อไม่ได้ไลฟ์ อัดวิดีโอ เล่นคลิป หรือติดตั้ง Scene`), { statusCode: 409 });
     }
+  }
+
+  async applyFormatToObs(format = this.store.show.format) {
+    if (!this.state.installed || !this.obs.status.connected) return;
+    const target = normalizeFormat(format);
+    const canvas = canvasFor(target);
+    await this.queueDevices(async () => {
+      await this.obs.call('SetVideoSettings', {
+        baseWidth: canvas.w, baseHeight: canvas.h,
+        outputWidth: canvas.w, outputHeight: canvas.h,
+        fpsNumerator: 30, fpsDenominator: 1
+      });
+      await this.installer.configureScenes(this.installContext(), SCENES, true);
+    });
   }
 
   async showReplaced() {
     if (this.rundown) this.rundown.run = null;
     clearTimeout(this.ltTimer);
     this.set({ lowerThird: { speakerId: null, until: 0 }, countdown: { endsAt: null } });
+    if (this.state.installed && this.obs.status.connected) {
+      const currentVideo = await this.obs.call('GetVideoSettings').catch(() => null);
+      const want = canvasFor(this.store.show.format);
+      if (currentVideo && (currentVideo.baseWidth !== want.w || currentVideo.baseHeight !== want.h)) {
+        await this.applyFormatToObs(this.store.show.format).catch((e) => console.warn('[obs] format sync', e.message));
+      } else {
+        await this.applyDevices();
+      }
+      await this.queueDevices(() => this.syncSceneMusic());
+      return;
+    }
     await this.applyDevices();
     await this.queueDevices(() => this.syncSceneMusic());
   }
@@ -525,7 +572,7 @@ export class Live extends LiveDevices {
       if (a.type === 'createCustomScene') {
         const name = typeof a.name === 'string' ? a.name.trim() : '';
         if (!name || name.length > 100 || !name.isWellFormed() || /[\u0000-\u001f\u007f]/.test(name)) throw new Error('ใส่ชื่อฉากหนึ่งบรรทัด ความยาว 1–100 ตัวอักษร');
-        if (name === PRES_CAM_SCENE || sceneByObsName(name) || this.sceneId(name)) throw new Error('มีฉากชื่อนี้แล้ว');
+        if (name === PRES_CAM_SCENE || name === BOOTH_SCREEN.obs || sceneByObsName(name) || this.sceneId(name)) throw new Error('มีฉากชื่อนี้แล้ว');
         const { sceneUuid } = await this.obs.call('CreateScene', { sceneName: name });
         await this.refreshAll().catch(() => {});
         return { id: customSceneId(name, sceneUuid) };
@@ -562,19 +609,19 @@ export class Live extends LiveDevices {
     if (this.rundown?.active || this.rundown?.busy) {
       if (a.type === 'safe' && a.on) this.rundown.stop('เปิด Safe · คืนการควบคุมแล้ว');
       else if (['scene', 'take', 'studio', 'boothLoop', 'boothInsert', 'playClip', 'boothReturn', 'boothTalk',
-        'rehearsalEnd', 'rehearsalAuto', 'countdown', 'rundownSave'].includes(a.type)) {
+        'replayPlay', 'replayStop', 'replayToggle', 'rehearsalEnd', 'rehearsalAuto', 'countdown', 'rundownSave'].includes(a.type)) {
         throw new Error('กดหยุดสคริปต์ก่อนเปลี่ยนฉากหรือแก้ลำดับ');
       }
     }
     if (this.autoRehearsal && this.state.rehearsal === this.autoRehearsal.session && rehearsalRun !== this.autoRehearsal && [
       'scene', 'take', 'studio', 'record', 'safe', 'countdown', 'mute', 'rehearsalEnd',
-      'boothLoop', 'boothInsert', 'playClip', 'boothReturn', 'boothTalk'
+      'boothLoop', 'boothInsert', 'playClip', 'boothReturn', 'boothTalk', 'replayPlay', 'replayStop', 'replayToggle'
     ].includes(a.type)) throw new Error('รอให้ซ้อมอัตโนมัติจบ หรือกดหยุดทดสอบ');
     if (this.state.install?.running && ['scene', 'take', 'studio', 'stream', 'record', 'safe', 'rehearsalStart', 'rehearsalEnd',
-      'screen', 'talk', 'deviceAdd', 'deviceUpdate', 'deviceRemove'].includes(a.type)) {
+      'screen', 'talk', 'deviceAdd', 'deviceUpdate', 'deviceRemove', 'replayPlay', 'replayStop', 'replayToggle'].includes(a.type)) {
       throw new Error('รอให้ติดตั้ง Scene เสร็จก่อน');
     }
-    if (this.outputChange === 'rehearsalEnd' && ['scene', 'take', 'studio', 'safe'].includes(a.type)) {
+    if (this.outputChange === 'rehearsalEnd' && ['scene', 'take', 'studio', 'safe', 'boothLoop', 'boothInsert', 'playClip', 'boothReturn', 'boothTalk', 'replayPlay', 'replayStop'].includes(a.type)) {
       throw new Error('รอให้ OBS คืนฉากก่อนซ้อม');
     }
     const show = this.store.show;
@@ -595,6 +642,8 @@ export class Live extends LiveDevices {
         return this.rundown.start(a.mode);
       case 'rundownControl':
         return this.rundown.control(a.command);
+      case 'rundownUpdateQueue':
+        return this.rundown.updateQueue(a.upcoming, a.expectedIndex);
       case 'rehearsalAuto':
         return startAutoRehearsal(this);
       case 'rehearsalAutoStop':
@@ -618,7 +667,6 @@ export class Live extends LiveDevices {
         return this.hub.changed();
       case 'createCustomScene':
       case 'addSceneSource':
-      case 'addCustomSceneSource':
         return this.editScene(a);
       case 'boothClip': {
         const clip = show.waitingClips.find((item) => item.file === a.file);
@@ -679,6 +727,7 @@ export class Live extends LiveDevices {
       case 'playClip':
         if (!this.state.installed || this.state.install.running) throw new Error('เชื่อมต่อ OBS และติดตั้ง Scene ก่อนเล่นคลิป');
         if (this.state.safe.active || this.safeChange) throw new Error('ออกจาก Safe ก่อนเล่นคลิป');
+        if (this.replay?.busy || this.replay?.playing) throw new Error('หยุดเล่น Replay ก่อนเปิดคลิป');
         // playClip: any library clip, full screen once, then back to the scene it left.
         return this.booth.start({ boothLoop: 'loop', boothInsert: 'insert', playClip: 'clip' }[a.type], a.file);
       case 'boothReturn':
@@ -688,6 +737,7 @@ export class Live extends LiveDevices {
           throw new Error('เชื่อมต่อ OBS และออกจาก Safe ก่อนขึ้นฉากสัมภาษณ์');
         }
         this.booth.cancelPending();
+        this.replay?.cancel();
         return this.switchProgram('main');
       case 'boothProjector': {
         if (!Number.isInteger(a.monitorIndex) || a.monitorIndex < 0) throw new Error('เลือกจอใหญ่ที่จะใช้');
@@ -707,7 +757,9 @@ export class Live extends LiveDevices {
       }
       case 'boothScreenPlay':
         if (typeof a.on !== 'boolean') throw new Error('เลือกเล่นหรือหยุด');
-        return this.set({ boothScreen: { ...this.state.boothScreen, on: a.on } });
+        this.set({ boothScreen: { ...this.state.boothScreen, on: a.on } });
+        if (a.on) await this.boothScreenAudio().catch(() => {});
+        return;
       case 'boothScreenMute':
         if (typeof a.on !== 'boolean') throw new Error('เลือกปิดหรือเปิดเสียงจอบูธ');
         this.set({ boothScreen: { ...this.state.boothScreen, muted: a.on } });
@@ -744,22 +796,24 @@ export class Live extends LiveDevices {
         });
       }
       case 'scene': {
-        const safeSession = this.state.safe?.active ? this.state.safe.prevMutes : null;
         const target = this.sceneTarget(a.id);
         if (!target) throw new Error('ไม่รู้จัก Scene นี้');
         if (this.restoringScene === a.id) throw new Error('รอคืนเลย์เอาต์ของฉากนี้ให้เสร็จก่อน');
         if (a.id === 'waiting' && !this.state.waitingInstalled) throw new Error('ติดตั้ง Scene Waiting ในแท็บตั้งค่าก่อน');
         await this.safeChange?.catch(() => {});
+        const safeSession = this.state.safe?.active ? this.state.safe.prevMutes : null;
         if (this.state.studio) return this.obs.call('SetCurrentPreviewScene', { sceneName: target.obs });
         this.booth?.cancelPending();
+        this.replay?.cancel();
         await this.switchProgram(a.id, rehearsalRun?.guard);
         if (a.id !== 'brb' && safeSession) await this.leaveSafeAudio(safeSession);
         return;
       }
       case 'take': {
-        const safeSession = this.state.safe?.active ? this.state.safe.prevMutes : null;
         await this.safeChange?.catch(() => {});
+        const safeSession = this.state.safe?.active ? this.state.safe.prevMutes : null;
         this.booth?.cancelPending();
+        this.replay?.cancel();
         return this.changeProgram(async () => {
           const currentPreview = async () => (await this.obs.call('GetCurrentPreviewScene')).currentPreviewSceneName;
           const [program, preview] = await Promise.all([
@@ -851,11 +905,56 @@ export class Live extends LiveDevices {
         if (typeof a.text !== 'string' || (a.name != null && typeof a.name !== 'string')) throw new Error('ข้อความคอมเมนต์ไม่ถูกต้อง');
         const text = a.text.replace(/\s+/g, ' ').trim();
         const name = (a.name || '').replace(/\s+/g, ' ').trim();
+        const platform = a.platform === 'youtube' || a.platform === 'facebook' ? a.platform : '';
         if (!text || text.length > 280 || name.length > 60) throw new Error('คอมเมนต์ยาวได้ 280 ตัวอักษร ชื่อ 60 ตัวอักษร');
-        const comment = { name, text, at: Date.now() };
-        const recent = [{ name, text }, ...this.state.recentComments.filter((c) => c.text !== text || c.name !== name)].slice(0, 5);
+        const comment = { name, text, ...(platform ? { platform } : {}), at: Date.now() };
+        const entry = { name, text, ...(platform ? { platform } : {}) };
+        const recent = [entry, ...this.state.recentComments.filter((c) => c.text !== text || c.name !== name)].slice(0, 5);
         return this.set({ comment, recentComments: recent });
       }
+      case 'chatStart': {
+        const platform = a.platform;
+        if (platform !== 'youtube' && platform !== 'facebook') throw new Error('รองรับเฉพาะ YouTube หรือ Facebook');
+        const station = this.store.station;
+        station.chat ??= { ytApiKey: '', fbToken: '' };
+        const keyField = platform === 'youtube' ? 'ytApiKey' : 'fbToken';
+        const passed = typeof a.token === 'string' ? a.token.trim() : '';
+        const token = passed || station.chat[keyField] || '';
+        const started = await this.chat.start({ platform, source: a.source, token });
+        if (started && passed && passed !== station.chat[keyField]) {
+          station.chat[keyField] = passed;
+          this.store.saveStation();
+          this.hub.changed();
+        }
+        return;
+      }
+      case 'chatForgetToken': {
+        const platform = a.platform;
+        if (platform !== 'youtube' && platform !== 'facebook') throw new Error('รองรับเฉพาะ YouTube หรือ Facebook');
+        const station = this.store.station;
+        station.chat ??= { ytApiKey: '', fbToken: '' };
+        const keyField = platform === 'youtube' ? 'ytApiKey' : 'fbToken';
+        if (station.chat[keyField]) {
+          station.chat[keyField] = '';
+          this.store.saveStation();
+          this.hub.changed();
+        }
+        return;
+      }
+      case 'chatStop':
+        this.chat.stop();
+        return;
+      case 'chatClear':
+        this.chat.clear();
+        return;
+      case 'replayToggle':
+        return this.replay.toggle(!!a.on);
+      case 'replaySave':
+        return this.replay.save();
+      case 'replayPlay':
+        return this.replay.play({ path: a.path, speed: a.speed, muteClip: a.muteClip !== false });
+      case 'replayStop':
+        return this.replay.stop();
       case 'safe': {
         const change = (this.safeChange || Promise.resolve()).catch(() => {}).then(() => a.on
           ? this.enterSafe(rehearsalRun?.guard) : this.exitSafe(rehearsalRun?.guard));
@@ -994,6 +1093,37 @@ export class Live extends LiveDevices {
       case 'lowerThirdSeconds':
         show.lowerThirdSeconds = Math.min(30, Math.max(3, Number(a.seconds) || 8));
         return this.showSaved();
+      case 'format': {
+        if (a.format !== '16:9' && a.format !== '9:16') throw new Error('อัตราส่วนภาพต้องเป็น 16:9 หรือ 9:16');
+        const next = normalizeFormat(a.format);
+        this.assertCanReplaceShow('เปลี่ยนอัตราส่วนภาพ');
+        return this.queueDevices(async () => {
+          if (this.state.stream.active || this.state.record.active || this.state.install.running || this.booth?.busy || this.booth?.current || this.replay?.busy || this.replay?.playing) {
+            throw Object.assign(new Error('เปลี่ยนอัตราส่วนภาพได้เมื่อไม่ได้ไลฟ์ อัดวิดีโอ เล่นคลิป หรือติดตั้ง Scene'), { statusCode: 409 });
+          }
+          const previous = normalizeFormat(show.format);
+          if (previous === next) return;
+          show.format = next;
+          const syncObs = async (fmt) => {
+            if (!this.state.installed || !this.obs.status.connected) return;
+            const canvas = canvasFor(fmt);
+            await this.obs.call('SetVideoSettings', {
+              baseWidth: canvas.w, baseHeight: canvas.h,
+              outputWidth: canvas.w, outputHeight: canvas.h,
+              fpsNumerator: 30, fpsDenominator: 1
+            });
+            await this.installer.configureScenes(this.installContext(), SCENES, true);
+          };
+          try {
+            await syncObs(next);
+            this.showSaved();
+          } catch (error) {
+            show.format = previous;
+            await syncObs(previous).catch(() => {});
+            throw error;
+          }
+        });
+      }
       default:
         throw new Error('ไม่รู้จักคำสั่ง ' + a.type);
     }
@@ -1004,8 +1134,9 @@ export class Live extends LiveDevices {
     await this.safeAudioRestore?.catch(() => {});
     guard?.();
     if (this.state.safe.active) return;
-    const returnScene = this.booth?.current?.returnScene;
+    const returnScene = this.booth?.current?.returnScene || this.replay?.playing?.returnScene;
     this.booth?.cancelPending();
+    this.replay?.cancel();
     const prevMutes = {};
     for (const a of this.state.audio) if (a.microphone || a.name.startsWith('IX Mic ')) prevMutes[a.name] = a.muted;
     for (const [name, muted] of this.booth?.takeMutes() ?? []) prevMutes[name] = muted;
@@ -1098,10 +1229,10 @@ export class Live extends LiveDevices {
         const name = SRC.overlay(id);
         if (inputs.get(name) === 'browser_source' && await this.installer.refreshBrowserUrl(name, this.urls.overlay(id))) reloaded.add(name);
       }
+      if (inputs.get(BOOTH_OVERLAY) === 'browser_source' && await this.installer.refreshBrowserUrl(BOOTH_OVERLAY, this.urls.overlay('booth'))) reloaded.add(BOOTH_OVERLAY);
+      if (inputs.get(REPLAY_SCENE.overlay) === 'browser_source' && await this.installer.refreshBrowserUrl(REPLAY_SCENE.overlay, this.urls.overlay('replay'))) reloaded.add(REPLAY_SCENE.overlay);
     }
-    if (this.state.installed && (await this.installer.inputNames()).get(BOOTH_OVERLAY) === 'browser_source'
-      && await this.installer.refreshBrowserUrl(BOOTH_OVERLAY, this.urls.overlay('booth'))) reloaded.add(BOOTH_OVERLAY);
-    for (const name of [...SCENES.map((s) => SRC.overlay(s.id)), SRC.transition, BOOTH_OVERLAY]) {
+    for (const name of [...SCENES.map((s) => SRC.overlay(s.id)), SRC.transition, BOOTH_OVERLAY, BOOTH_SCREEN.input, REPLAY_SCENE.overlay, CIRCLE_MASK_MATTE]) {
       if (reloaded.has(name)) continue;
       await this.obs.call('PressInputPropertiesButton', { inputName: name, propertyName: 'refreshnocache' }).catch(() => {});
     }

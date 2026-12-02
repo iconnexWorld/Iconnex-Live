@@ -520,3 +520,80 @@ img { display: block; }
 .booth-screen.idle { display: flex; align-items: center; justify-content: center; gap: 28px; background: var(--blue); }
 .booth-screen.idle img { height: 140px; }
 .booth-screen.idle .word { height: 72px; }
+
+/* Replay badge: clean royal blue pill top-right on IX · Replay */
+.replay-badge { top: 40px; right: 48px; }
+.replay-badge .replay-pill { background: var(--blue); color: #fff; padding: 0 22px; height: 52px; border-radius: 10px; font-weight: 800; letter-spacing: .12em; }
+.replay-badge .replay-pill .dot { background: #fff; }
+
+/* ---------- Vertical 9:16 (1080×1920 for TikTok / Reels) ---------- */
+html[data-format="9:16"], html[data-format="9:16"] body, html[data-format="9:16"] #stage { width: 1080px; height: 1920px; }
+html[data-format="9:16"] .logo-pill { left: 40px; top: 44px; height: 60px; padding: 0 18px 0 12px; }
+html[data-format="9:16"] .logo-pill .mark { width: 42px; height: 42px; }
+html[data-format="9:16"] .logo-pill .word { height: 18px; width: 162px; }
+html[data-format="9:16"] .badge { right: 40px; top: 48px; }
+html[data-format="9:16"] .badge .loc { max-width: 500px; }
+html[data-format="9:16"] .replay-badge { right: 40px; top: 48px; }
+html[data-format="9:16"] .lt { left: 40px; max-width: 980px; }
+html[data-format="9:16"] .comment-wrap { left: 40px; max-width: 980px; }
+html[data-format="9:16"] .comment p { font-size: 28px; }
+html[data-format="9:16"] .pbar .label, html[data-format="9:16"] .ticker .label { width: 180px; padding-left: 20px; }
+
+/* Talk 9:16 */
+html[data-format="9:16"] .header { left: 40px; top: 44px; right: 320px; gap: 14px; }
+html[data-format="9:16"] .header .topic { display: none; }
+html[data-format="9:16"] .talk-badge { right: 40px; top: 48px; }
+html[data-format="9:16"] #stage:has(.talk-badge .loc) .header { right: 420px; }
+
+/* Presentation 9:16 (screen 40,220 1000×562; camera 140,830 800×620; circle 740,1240 280×280) */
+html[data-format="9:16"] .pres-side { left: 40px; top: 44px; width: 420px; }
+html[data-format="9:16"] .pres-chip { right: 40px; top: 58px; }
+html[data-format="9:16"] .pres-sub { left: 40px; top: 132px; width: 1000px; }
+html[data-format="9:16"] .pres-info { left: 60px; top: 1480px; width: 960px; }
+html[data-format="9:16"] .pres-ring { left: 734px; top: 1234px; width: 280px; height: 280px; }
+
+/* Starting Soon 9:16 */
+html[data-format="9:16"] .brand-row { left: 72px; top: 88px; right: 72px; }
+html[data-format="9:16"] .ss-main { left: 72px; top: 260px; width: 936px; }
+html[data-format="9:16"] .ss-main .topic { font-size: 60px; -webkit-line-clamp: 4; }
+html[data-format="9:16"] .count { margin-top: 40px; flex-wrap: wrap; gap: 16px 24px; }
+html[data-format="9:16"] .count .num { font-size: 138px; }
+html[data-format="9:16"] .cbar { width: 100%; max-width: 540px; }
+html[data-format="9:16"] .ss-people { left: 72px; top: 1040px; width: 936px; }
+html[data-format="9:16"] .ss-partners { padding: 0 48px; gap: 24px; height: 144px; }
+
+/* BRB 9:16 */
+html[data-format="9:16"] .brb-main { left: 72px; top: 230px; width: 936px; }
+html[data-format="9:16"] .brb-main h1 { font-size: 86px; }
+html[data-format="9:16"] .brb-main .msg { font-size: 28px; }
+html[data-format="9:16"] .brb-main .count .num { font-size: 108px; }
+html[data-format="9:16"] .showcase { left: 72px; right: 72px; top: 960px; width: auto; }
+html[data-format="9:16"] .brb-event { top: 900px; }
+html[data-format="9:16"] .brb-event .ev img { width: 160px; height: 160px; }
+html[data-format="9:16"] .brb-strip { left: 72px; right: 72px; bottom: 56px; flex-wrap: wrap; }
+
+/* Waiting 9:16 */
+html[data-format="9:16"] .wait-main { left: 72px; top: 240px; width: 936px; }
+html[data-format="9:16"] .wait-main h1 { font-size: 60px; margin: 16px 0 20px; }
+html[data-format="9:16"] .wait-clip { left: 48px; right: 48px; top: 470px; bottom: auto; width: auto; }
+html[data-format="9:16"] .wait-deck { inset: 520px 64px 120px 64px; width: auto; }
+html[data-format="9:16"] #stage:has(.wait-clip) .wait-main { top: 210px; }
+html[data-format="9:16"] #stage:has(.wait-clip) .wait-deck { inset: 1060px 48px 96px 48px; width: auto; }
+html[data-format="9:16"] .wait-deck-head { padding: 20px 32px; font-size: 20px; }
+html[data-format="9:16"] .wait-slides { margin-inline: 32px; }
+html[data-format="9:16"] .wait-content h2 { font-size: 46px; }
+html[data-format="9:16"] .wait-content p { font-size: 26px; }
+html[data-format="9:16"] .wait-foot { padding: 14px 32px; }
+html[data-format="9:16"] .wait-deck .prog { margin: 0 32px 20px; }
+
+/* Ending 9:16 */
+html[data-format="9:16"] .end-left { left: 72px; top: 88px; width: 936px; }
+html[data-format="9:16"] .end-left .mark { width: 88px; height: 88px; }
+html[data-format="9:16"] .end-left .word { margin-top: 18px; height: 32px; width: 288px; }
+html[data-format="9:16"] .end-left h1 { margin-top: 32px; font-size: 74px; }
+html[data-format="9:16"] .socials { margin-top: 28px; width: 100%; }
+html[data-format="9:16"] .end-right { left: 72px; right: 72px; top: 920px; bottom: 72px; width: auto; padding: 36px; }
+html[data-format="9:16"] .end-right .end-event img { width: 180px; height: 180px; }
+
+/* Booth 9:16 */
+html[data-format="9:16"] .booth-caption { left: 40px; right: 40px; top: auto; bottom: 80px; width: auto; }

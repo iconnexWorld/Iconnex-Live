@@ -124,7 +124,9 @@ OBS บันทึกฉากและ Source ไว้ใน Scene Collection
 - **ข้อมูลไลฟ์** แก้หัวข้อ หัวข้อย่อย ข้อความพัก Ticker ลิงก์ Promo QR และรายชื่อผู้พูด ลำดับสามคนแรกตรงกับช่อง Talk ใส่ลิงก์แขกในช่อง 2–3 เมื่อได้รับลิงก์จริง
 - **Partner** เปิด **ข้อมูลบริษัท** เพื่อแก้ประเภทธุรกิจ รายละเอียด เว็บไซต์ และอีเมล แตะที่โลโก้เพื่ออัปโหลดรูปใหม่ ชื่อและโลโก้แสดงใน Overlay ตามรูปแบบ Bar หรือ Card ที่เลือก
 - **ข้อมูลไลฟ์ → Promo QR** วางลิงก์เพื่อดูตัวอย่างและเปิดลิงก์ทดสอบ กด **อัปเดตบนจอ** เพื่อใช้ฉบับร่าง ล้างลิงก์แล้วกดอัปเดตเพื่อเอา QR ออก
-- **ควบคุมสด → คอมเมนต์** วางคอมเมนต์จากแชตไลฟ์ (ใส่ชื่อคนคอมเมนต์ได้) แล้วกด “ขึ้นจอ” การ์ดขึ้นมุมซ้ายล่างในฉากหลัก สนทนา และนำเสนอ จนกว่าจะกด “ซ่อนคอมเมนต์” · 5 อันล่าสุดกดขึ้นซ้ำได้ (ยังไม่ดึงจาก Facebook/YouTube อัตโนมัติ)
+- **ควบคุมสด → คอมเมนต์** พิมพ์/วางคอมเมนต์เอง หรือเชื่อมต่อ **ดึงแชตสด** จาก YouTube (ลิงก์ไลฟ์สาธารณะหรือ Data API v3) และ Facebook (Live Video ID + Access Token) แล้วแตะ “ขึ้นจอ” ได้ทันที การ์ดขึ้นมุมซ้ายล่างในฉากหลัก สนทนา และนำเสนอ จนกว่าจะกด “ซ่อนคอมเมนต์” · 5 อันล่าสุดกดขึ้นซ้ำได้
+- **ควบคุมสด → Replay** เปิด/ปิด OBS Replay Buffer, กดบันทึกช่วงเวลาล่าสุด, เลือกความเร็ว 1× / 0.5× สโลว์โมชัน และเปิด/ปิดเสียงคลิป แล้วกดเล่นขึ้นจอผ่านฉาก `IX · Replay` ด้วย Logo Wipe เมื่อคลิปจบจะกลับฉากเดิมอัตโนมัติ (ต้องเปิด Replay Buffer ใน OBS → Settings → Output ก่อน)
+- **ตั้งค่า → อัตราส่วนภาพ (16:9 / 9:16)** สลับระหว่างแนวนอน `1920×1080` (Facebook / YouTube) และแนวตั้ง `1080×1920` (TikTok / Reels) ได้เมื่อไม่ได้ไลฟ์หรืออัดวิดีโอ ระบบปรับขนาดจอ OBS, พิกัดกรอบ Talk/Presentation และ Overlay ให้ตรงกันทั้งชุด
 - **ตั้งค่า → Brand Kit** แก้ชื่อแบรนด์ Tagline สีหลัก และโลโก้ 4 ช่อง (สัญลักษณ์/ตัวอักษร สีขาวและสีแบรนด์) เปลี่ยนโลโก้แล้วกราฟิกใน OBS โหลดใหม่เอง กด “ใช้โลโก้เดิม” เพื่อกลับไปใช้โลโก้ Iconnex · แก้ Facebook, LINE OA และเว็บไซต์ได้ที่นี่ ก่อนใช้จริงให้แทนข้อมูลตัวอย่างและทดสอบ Promo QR บนมือถือ
 - ปุ่ม **ดาวน์โหลดข้อมูล JSON** ให้สำเนาเทมเพลตต้นฉบับสำหรับใช้อ้างอิงหรือแก้ไขภายนอก
 
@@ -136,8 +138,10 @@ OBS บันทึกฉากและ Source ไว้ใน Scene Collection
 - `server/live-sync.js` อ่านสถานะจาก OBS (ฉาก สตรีม เสียง) และรับ event ของ OBS · class แม่ของ `Live`
 - `server/live-devices.js` กล้อง ไมค์ จอ แขก กรอบ Talk และการปรับเสียงไมค์ · อยู่ระหว่าง `LiveSync` กับ `Live`
 - `scripts/brand-exe.mjs` ใส่ไอคอน (`scripts/IconnexLive.ico`) และชื่อโปรแกรมลงใน `.exe` ตอน build
-- `server/installer.js` สร้าง Scene collection “Iconnex Live” ใน OBS
-- `server/show-package.js` Export/Import Show Package (`.iconnex.zip`, เขียน/อ่าน zip เองไม่ใช้ไลบรารี)
+- `server/installer.js` สร้าง Scene collection “Iconnex Live” ใน OBS (รองรับ 16:9 / 9:16 และกล้องวงกลมทั้ง OBS เครื่องเดียวกันและคนละเครื่อง)
+- `server/show-package.js` Export/Import Show Package (`.iconnex.zip`, เขียน/อ่าน zip + ZIP64 เองไม่ใช้ไลบรารี ไม่ติดลิมิต 4 GB)
+- `server/live-chat.js` ดึงคอมเมนต์สดจาก YouTube และ Facebook
+- `server/replay.js` คุม OBS Replay Buffer และเล่นคลิป Replay ผ่าน `IX · Replay`
 - `server/scenes.js` ชื่อ Scene/Source และตำแหน่งกรอบภาพ (ต้องตรงกับ `public/overlay/overlay.js`)
 - `public/overlay/` หน้า Overlay ที่ OBS ดึงเป็น Browser Source (`?scene=main|talk|…|transition`)
 - `public/panel/` Control Panel (iPad / มือถือ / คอม)

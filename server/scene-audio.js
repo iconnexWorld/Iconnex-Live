@@ -64,12 +64,12 @@ export class SceneAudioFade {
     }
   }
 
-  gain(sourceName, db) {
-    return this.obs.call('SetSourceFilterSettings', { sourceName, filterName: FILTER, filterSettings: { db }, overlay: true }, 250);
+  gain(sourceName, db, timeoutMs = 250) {
+    return this.obs.call('SetSourceFilterSettings', { sourceName, filterName: FILTER, filterSettings: { db }, overlay: true }, timeoutMs);
   }
 
-  async levels(sources, db) {
-    const results = await Promise.allSettled(sources.map((source) => this.gain(source, db)));
+  async levels(sources, db, timeoutMs = 250) {
+    const results = await Promise.allSettled(sources.map((source) => this.gain(source, db, timeoutMs)));
     return sources.filter((_, index) => results[index].status === 'fulfilled');
   }
 
@@ -78,6 +78,10 @@ export class SceneAudioFade {
   }
 
   async ramp(sources, fadeIn, duration = SCENE_AUDIO_FADE_MS) {
+    if (!(duration > 0)) {
+      await this.levels(sources, fadeIn ? 0 : SILENT_DB);
+      return;
+    }
     const start = performance.now();
     while (sources.length) {
       await sleep(Math.min(20, Math.max(0, duration - (performance.now() - start))));
@@ -93,7 +97,7 @@ export class SceneAudioFade {
   async recover(sources) {
     await Promise.allSettled(sources.map(async (source) => {
       const filter = await this.filter(source);
-      if (filter?.filterKind === KIND && filter.filterSettings?.db !== 0) await this.gain(source, 0);
+      if (filter?.filterKind === KIND && filter.filterSettings?.db !== 0) await this.gain(source, 0, 1000);
     }));
   }
 }

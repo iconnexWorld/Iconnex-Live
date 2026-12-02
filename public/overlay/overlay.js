@@ -11,7 +11,15 @@
 
   // ---- geometry (keep in sync with server/scenes.js) ----
   const B = 8;
+  const isPortrait = () => S?.show?.format === '9:16';
+  const canvasSize = () => isPortrait() ? { w: 1080, h: 1920 } : { w: 1920, h: 1080 };
   function talkFrames(n) {
+    if (isPortrait()) {
+      if (n === 1) return [{ x: 60, y: 260, w: 960, h: 1180 }];
+      if (n === 2) return [{ x: 60, y: 250, w: 960, h: 540 }, { x: 60, y: 840, w: 960, h: 540 }];
+      if (n === 3) return [{ x: 60, y: 240, w: 960, h: 540 }, { x: 60, y: 830, w: 468, h: 520 }, { x: 552, y: 830, w: 468, h: 520 }];
+      return [0, 1, 2, 3].map((i) => ({ x: 60 + (i % 2) * 492, y: 240 + Math.floor(i / 2) * 570, w: 468, h: 520 }));
+    }
     if (n === 3) return [{ x: 80, y: 255, w: 1000, h: 562 }, { x: 1102, y: 255, w: 480, h: 270 }, { x: 1102, y: 547, w: 480, h: 270 }];
     if (n === 4) return [0, 1, 2, 3].map((i) => ({ x: 80 + (i % 2) * 714, y: 136 + Math.floor(i / 2) * 412, w: 690, h: 388 }));
     const one = n === 1;
@@ -20,8 +28,12 @@
     const x0 = 80 + (1760 - (w * count + gap * (count - 1))) / 2;
     return Array.from({ length: count }, (_, i) => ({ x: x0 + i * (w + gap), y: 136 + (800 - h) / 2, w, h }));
   }
-  const PRES = { screen: { x: 40, y: 40, w: 1360, h: 765 }, camera: { x: 1440, y: 120, w: 440, h: 550 } };
-  const PRES_CIRCLE = { x: 1560, y: 596, w: 320 }; // full-screen Presentation camera (server PRES_FULL)
+  const presGeom = () => isPortrait()
+    ? { screen: { x: 40, y: 220, w: 1000, h: 562 }, camera: { x: 140, y: 830, w: 800, h: 620 } }
+    : { screen: { x: 40, y: 40, w: 1360, h: 765 }, camera: { x: 1440, y: 120, w: 440, h: 550 } };
+  const presCircle = () => isPortrait()
+    ? { x: 740, y: 1240, w: 280 }
+    : { x: 1560, y: 596, w: 320 }; // full-screen Presentation camera (server PRES_FULL)
   const BAR_H = 76, TICK_H = 52;
   const SLIDE_MS = 6000;
 
@@ -76,8 +88,8 @@
   const talkBoxes = () => S.live.layout?.talk || [];
   const manualLayout = () => S.live.manualScenes?.includes(SCENE);
   const talkCount = () => talkBoxes().length || 1;
-  // Count 2 fills the width; 1, 3 and 4 leave a right column for the QR and Partner card.
-  const talkColumn = () => !manualLayout() && talkCount() !== 2;
+  // Count 2 fills the width; 1, 3 and 4 leave a right column for the QR and Partner card (16:9 only).
+  const talkColumn = () => !isPortrait() && !manualLayout() && talkCount() !== 2;
   const camDown = (id) => !!id && ((S.live.down || []).includes(id) || (S.live.cameraFrames?.[SCENE] || []).includes(id));
   const activeCamDown = () => {
     if (!S.live.cameraRecovering) return camDown(S.live.layout?.camera?.id);
@@ -166,11 +178,14 @@
 
   // An SVG that paints `fill` everywhere except rounded holes (where OBS video shows through).
   function maskSvg(holes, fill, watermark) {
-    const rects = holes.map((h) => `<rect x="${h.x}" y="${h.y}" width="${h.w}" height="${h.h}" rx="10" fill="#000"/>`).join('');
-    const wm = watermark ? `<image href="${MARK_B}" x="1180" y="380" width="1000" height="1000" opacity=".06"/>` : '';
-    return `<svg class="abs bg-mask" width="1920" height="1080" viewBox="0 0 1920 1080" aria-hidden="true">
-      <defs><mask id="holes"><rect width="1920" height="1080" fill="#fff"/>${rects}</mask></defs>
-      <g mask="url(#holes)"><rect width="1920" height="1080" fill="${fill}"/>${wm}</g></svg>`;
+    const { w, h } = canvasSize();
+    const rects = holes.map((r) => `<rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" rx="10" fill="#000"/>`).join('');
+    const wm = watermark ? (isPortrait()
+      ? `<image href="${MARK_B}" x="240" y="1060" width="900" height="900" opacity=".06"/>`
+      : `<image href="${MARK_B}" x="1180" y="380" width="1000" height="1000" opacity=".06"/>`) : '';
+    return `<svg class="abs bg-mask" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true">
+      <defs><mask id="holes"><rect width="${w}" height="${h}" fill="#fff"/>${rects}</mask></defs>
+      <g mask="url(#holes)"><rect width="${w}" height="${h}" fill="${fill}"/>${wm}</g></svg>`;
   }
   const innerOf = (f) => ({ x: f.x + B, y: f.y + B, w: f.w - 2 * B, h: f.h - 2 * B });
 
@@ -204,15 +219,19 @@
     const c = S.live.comment;
     if (!c?.text) return null;
     const lt = SCENE !== 'presentation' && !!R.lowerThird[0]();
-    return { at: c.at, name: c.name, text: c.text, lt };
-  }, (d) => d ? `<div class="abs comment-wrap dock-follow" style="bottom:calc(var(--dock) + ${d.lt ? 190 : 40}px)"><div class="comment upd a-rise ${IN(0)}">
-      <div class="comment-head"><span class="comment-tag">ความคิดเห็น</span>${d.name ? `<b>${esc(d.name)}</b>` : ''}</div>
-      <p>${esc(d.text)}</p></div></div>` : ''];
+    return { at: c.at, name: c.name, text: c.text, platform: c.platform || '', lt };
+  }, (d) => {
+    if (!d) return '';
+    const tag = d.platform === 'youtube' ? 'YouTube' : d.platform === 'facebook' ? 'Facebook' : 'ความคิดเห็น';
+    return `<div class="abs comment-wrap dock-follow" style="bottom:calc(var(--dock) + ${d.lt ? 190 : 40}px)"><div class="comment upd a-rise ${IN(0)}">
+      <div class="comment-head"><span class="comment-tag">${tag}</span>${d.name ? `<b>${esc(d.name)}</b>` : ''}</div>
+      <p>${esc(d.text)}</p></div></div>`;
+  }];
 
   // Partner as a corner card (bar mode lives in the dock below).
   R.partners = [() => {
     if (!cardShown()) return null;
-    return { list: pmini(), slots: SCENE === 'talk' ? (talkColumn() ? 1 : 2) : 0 };
+    return { portrait: isPortrait(), list: pmini(), slots: SCENE === 'talk' ? (talkColumn() ? 1 : 2) : 0 };
   }, (d) => (d ? partnerCard(d.list, d.slots) : '')];
 
   // ---- bottom dock: one box holding the ticker row above the partner row ----
@@ -279,16 +298,21 @@
   R.promo = [() => {
     if (!S.show.overlays.qr || !S.show.info.promoUrl) return null;
     const card = cardShown();
-    // Main: above the Partner card when it shows. Presentation: right column under the name.
-    // Talk: compact, in the gap under the frames (left of the card), or beside one big frame.
-    let pos = `right:48px;bottom:calc(var(--dock) + ${card ? 268 : 40}px)`;
-    let cls = '';
-    if (!manualLayout() && SCENE === 'presentation') pos = 'left:1440px;top:780px;width:440px';
-    if (presFull()) { pos = `right:${1920 - PRES_CIRCLE.x + 32}px;bottom:calc(var(--dock) + 32px)`; cls = 'compact'; }
-    if (!manualLayout() && SCENE === 'talk') {
-      cls = 'compact';
-      if (talkColumn()) { pos = 'right:40px;top:max(420px, calc(160px + var(--client-h)));width:280px'; cls += ' stack'; }
-      else pos = `right:${card ? 448 : 48}px;bottom:calc(var(--dock) + ${card ? 24 : 14}px)`;
+    const portrait = isPortrait();
+    let pos = portrait
+      ? `right:40px;bottom:calc(var(--dock) + ${card ? 268 : 36}px)`
+      : `right:48px;bottom:calc(var(--dock) + ${card ? 268 : 40}px)`;
+    let cls = portrait ? 'compact' : '';
+    if (!portrait) {
+      if (!manualLayout() && SCENE === 'presentation') pos = 'left:1440px;top:780px;width:440px';
+      if (presFull()) { pos = `right:${1920 - presCircle().x + 32}px;bottom:calc(var(--dock) + 32px)`; cls = 'compact'; }
+      if (!manualLayout() && SCENE === 'talk') {
+        cls = 'compact';
+        if (talkColumn()) { pos = 'right:40px;top:max(420px, calc(160px + var(--client-h)));width:280px'; cls += ' stack'; }
+        else pos = `right:${card ? 448 : 48}px;bottom:calc(var(--dock) + ${card ? 24 : 14}px)`;
+      }
+    } else if (presFull()) {
+      pos = `left:40px;bottom:calc(var(--dock) + 36px)`;
     }
     return { url: S.show.info.promoUrl, cap: S.show.info.promoCaption, pos, cls };
   }, (d) => d ? `<div class="abs promo-wrap dock-follow" style="${d.pos}"><div class="promo ${d.cls} upd a-pop ${IN(350, 'pop')}"><img src="${qrUrl(d.url)}" alt=""><div class="cap"><small>SCAN ME</small>${esc(d.cap || 'สแกนเพื่อดูรายละเอียด')}</div></div></div>` : ''];
@@ -298,16 +322,17 @@
   R.client = [() => {
     const c = S.show.client || {};
     if (!S.show.overlays.client || !String(c.name || '').trim()) return null;
-    let pos = 'right:48px;top:124px;width:460px';
+    const portrait = isPortrait();
+    let pos = portrait ? 'right:40px;top:128px;width:420px' : 'right:48px;top:124px;width:460px';
     let low = false;
-    if (!manualLayout() && SCENE === 'talk') pos = 'right:40px;top:136px;width:280px';
+    if (!portrait && !manualLayout() && SCENE === 'talk') pos = 'right:40px;top:136px;width:280px';
     else if (SCENE === 'main') {
-      pos = `right:48px;bottom:calc(var(--dock) + ${cardShown() ? 268 : 40}px + var(--promo-gap));width:460px`;
+      pos = `right:${portrait ? 40 : 48}px;bottom:calc(var(--dock) + ${cardShown() ? 268 : 40}px + var(--promo-gap));width:${portrait ? 420 : 460}px`;
       low = true;
     }
     const t = (v) => String(v || '').trim();
     const rows = [['โทร', t(c.phone)], ['LINE', t(c.line)], ['เว็บ', t(c.website)], ['', t(c.contact)]].filter(([, v]) => v);
-    return { name: t(c.name), person: t(c.person), logo: c.logo || '', rows, pos, low, sm: SCENE === 'talk' };
+    return { name: t(c.name), person: t(c.person), logo: c.logo || '', rows, pos, low, sm: SCENE === 'talk' || portrait };
   }, (d) => d ? `<div class="abs client-wrap ${d.low ? 'dock-follow' : ''}" style="${d.pos}"><div class="client ${d.sm ? 'sm' : ''} upd ${IN(160, d.low ? 'right' : 'drop')}">
       ${d.logo ? `<div class="client-logo ${IN(420, 'pop')}"><img src="/media/partners/${esc(d.logo)}" alt=""></div>` : ''}
       <div class="client-text ${IN(500, 'right')}"><small>ลูกค้าของเรา</small><b>${esc(d.name)}</b>${d.person ? `<span class="person">${esc(d.person)}</span>` : ''}</div>
@@ -315,6 +340,7 @@
 
   // Talk background + frames (frames match video holes, so they never move)
   R.talkStage = [() => ({
+    format: isPortrait() ? '9:16' : '16:9',
     boxes: talkBoxes().map((b) => ({ kind: b.kind, waiting: b.waiting, down: b.kind === 'camera' && camDown(b.id), sp: b.speakerId })),
     names: S.live.layout?.names !== false,
     speakers: S.show.speakers.map((s) => ({ id: s.id, name: s.name, role: s.role }))
@@ -356,12 +382,13 @@
       ${d.duration ? `<div class="bar"><i style="animation-duration:${d.duration}ms;animation-delay:${d.startedAt - Date.now()}ms"></i></div>` : ''}
     </div>` : ''];
 
-  R.presStage = [() => ({ down: activeCamDown(), full: presFull() }), ({ down, full }) => {
+  R.presStage = [() => ({ format: isPortrait() ? '9:16' : '16:9', down: activeCamDown(), full: presFull() }), ({ down, full }) => {
     // Full: the screen is the whole picture; only a ring around the round camera.
     if (full) return `<div class="abs pres-ring upd a-pop ${IN(150, 'pop')}">${down ? downHtml(false) : ''}</div>`;
-    const holes = [innerOf(PRES.screen), innerOf(PRES.camera)];
+    const pres = presGeom();
+    const holes = [innerOf(pres.screen), innerOf(pres.camera)];
     const fr = (f, inside = '') => `<div class="abs frame sm" style="left:${f.x}px;top:${f.y}px;width:${f.w}px;height:${f.h}px">${inside}</div>`;
-    return maskSvg(holes, '#EEF2F8', false) + fr(PRES.screen) + fr(PRES.camera, down ? downHtml(false) : '');
+    return maskSvg(holes, '#EEF2F8', false) + fr(pres.screen) + fr(pres.camera, down ? downHtml(false) : '');
   }];
 
   R.presBadge = [() => !presFull() && S.show.overlays.badge, (on) => on ? `<span class="abs live-chip pres-chip upd a-drop ${IN(120, 'drop')}"><i></i>LIVE</span>` : ''];
@@ -372,11 +399,11 @@
       ${d.topic ? `<hr class="in a-line" style="--d:300ms"><div class="k ${IN(360)}">TOPIC</div><div class="t ${IN(420)}">${esc(d.topic)}</div>` : ''}</div>` : ''];
 
   // Full: logo + LIVE in one small pill top-right, the speaker's name on the camera ring.
-  R.presFull = [() => (presFull() ? { logo: S.show.overlays.logo, live: S.show.overlays.badge, sp: S.show.speakers[0]?.name || '' } : null), (d) => {
+  R.presFull = [() => (presFull() ? { format: isPortrait() ? '9:16' : '16:9', logo: S.show.overlays.logo, live: S.show.overlays.badge, sp: S.show.speakers[0]?.name || '' } : null), (d) => {
     if (!d) return '';
     const live = d.live ? `<span class="live-chip"><i></i>LIVE</span>` : '';
     const corner = d.logo || d.live ? `<div class="abs pres-corner upd a-drop ${IN(0, 'drop')}">${d.logo ? `<img class="mark" src="${MARK_W}" alt=""><img class="word" src="${WORD_W}" alt="">` : ''}${live}</div>` : '';
-    const c = PRES_CIRCLE;
+    const c = presCircle();
     const name = d.sp ? `<div class="abs pres-name" style="left:${c.x - 40}px;top:${c.y + c.w - 22}px;width:${c.w + 80}px"><span class="upd a-rise ${IN(300)}">${esc(d.sp)}</span></div>` : '';
     return corner + name;
   }];
@@ -534,6 +561,11 @@
     return `<div class="abs end-right ${IN(250, 'right')}">${label ? `<div class="label ${IN(380, 'fade')}">${label}</div>` : ''}${mainHtml}${grid}${evHtml}${promo}</div>`;
   }];
 
+  R.replayBadge = [() => S.live.replay || { name: '', speed: 100 }, (d) => {
+    const slow = Number(d.speed) === 50;
+    return `<div class="abs badge replay-badge ${IN(60, 'right')}"><div class="live replay-pill"><i class="dot"></i>REPLAY${slow ? ' · 0.5×' : ''}</div></div>`;
+  }];
+
   const LAYOUT = {
     main: ['mainDown', 'logo', 'badge', 'client', 'dock', 'partners', 'promo', 'lowerThird', 'comment'],
     talk: ['talkStage', 'header', 'talkBadge', 'client', 'dock', 'partners', 'promo', 'lowerThird', 'comment'],
@@ -545,6 +577,7 @@
     waiting: ['startingBg', 'waitingBody', 'waitingVideo', 'waitingDeck'],
     booth: ['boothBrand', 'boothBadge', 'boothCaption'],
     boothscreen: ['boothScreen'],
+    replay: ['logo', 'replayBadge'],
     transition: []
   };
 
@@ -599,6 +632,7 @@
     renderedCountdown = cdState();
     renderedSpeaker = activeSpeaker()?.id;
     setDock();
+    document.documentElement.dataset.format = isPortrait() ? '9:16' : '16:9';
     document.documentElement.style.setProperty('--blue', S.show.brand.blue || '#0047AF');
     const visibleRegions = manualLayout() ? freelyPlaced : layout;
     for (const r of regions) {
@@ -690,9 +724,18 @@
     const video = stage.querySelector('.booth-screen video');
     if (!video) return;
     const clips = S.live.boothScreen.clips;
-    video.muted = !window.obsstudio; // outside OBS autoplay needs muted; in OBS, audio routing decides
+    const key = clips.join(',');
+    if (key !== playlistKey) {
+      playlistKey = key;
+      failedClips.clear();
+    }
+    video.muted = !(window.obsstudio && S.live.boothScreen?.sound); // muted unless OBS monitor output is explicitly enabled
     video.loop = clips.length === 1;
-    if (!clips.includes(video.dataset.file)) loadClip(video, clips[0], false);
+    if (!clips.includes(video.dataset.file) || failedClips.has(video.dataset.file)) {
+      const next = clips.find((f) => !failedClips.has(f));
+      if (!next) return;
+      loadClip(video, next, false);
+    }
     if (video.paused) playBoothClip(video);
   }
   // If the browser refuses to autoplay with sound, keep the picture moving muted.
@@ -700,14 +743,28 @@
     video.play().catch(() => { video.muted = true; video.play().catch(() => {}); });
   }
   if (SCENE === 'boothscreen') {
+    let retryTimer = null;
     const next = (event) => {
       const video = event.target;
       if (video.tagName !== 'VIDEO') return;
       const clips = S.live.boothScreen?.clips || [];
       if (!clips.length) return;
-      // A broken clip is skipped the same way as a finished one.
-      loadClip(video, clips[(clips.indexOf(video.dataset.file) + 1) % clips.length], false);
-      playBoothClip(video);
+      const cur = video.dataset.file;
+      if (event.type === 'error' && cur) failedClips.add(cur);
+      const idx = clips.indexOf(cur);
+      const ordered = clips.slice(idx + 1).concat(clips.slice(0, idx + 1));
+      const pick = ordered.find((f) => !failedClips.has(f));
+      if (pick) {
+        loadClip(video, pick, false);
+        playBoothClip(video);
+      } else {
+        // Every clip failed (e.g. server restarting): back off before retrying.
+        clearTimeout(retryTimer);
+        retryTimer = setTimeout(() => {
+          failedClips.clear();
+          syncBoothScreen();
+        }, 5000);
+      }
     };
     stage.addEventListener('ended', next, true);
     stage.addEventListener('error', next, true);
@@ -861,7 +918,9 @@
     if (tries >= 20) return;
     img.dataset.tries = tries + 1;
     setTimeout(() => {
-      const base = img.getAttribute('src').replace(/([?&])r=\d+$/, '');
+      const raw = img.isConnected && img.getAttribute('src');
+      if (!raw) return;
+      const base = raw.replace(/([?&])r=\d+$/, '');
       img.src = base + (base.includes('?') ? '&' : '?') + 'r=' + Date.now();
     }, 1500);
   }, true);
@@ -877,6 +936,7 @@
       if (event === 'state') {
         S = data;
         if (SCENE === 'transition') {
+          document.documentElement.dataset.format = isPortrait() ? '9:16' : '16:9';
           document.documentElement.style.setProperty('--blue', S.show.brand.blue || '#0047AF');
           const sponsor = boothSponsor();
           wipe.setSponsor(sponsor ? `/media/partners/${encodeURIComponent(sponsor.logo)}` : '');

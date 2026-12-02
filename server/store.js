@@ -67,7 +67,8 @@ const DEFAULT_SHOW = () => ({
   presLayout: 'split',
   transition: 'wipe',
   audioFade: true,
-  countdownMinutes: 5
+  countdownMinutes: 5,
+  format: '16:9'
 });
 
 const DEFAULT_STATION = () => ({
@@ -79,7 +80,8 @@ const DEFAULT_STATION = () => ({
   mixerChannels: [],
   manualScenes: [],
   boothMonitor: false,
-  preferredNet: ''
+  preferredNet: '',
+  chat: { ytApiKey: '', fbToken: '' }
 });
 
 function readJson(file, fallback) {

@@ -13,11 +13,11 @@ const { exportPackage, importPackage, readZip } = await import('../server/show-p
 
 const CLIP = '0f8fad5b-d9cb-469f-a165-70867728950e.mp4';
 
-async function exportTo(store, file) {
+async function exportTo(store, file, opts) {
   const res = new PassThrough();
   res.writeHead = (code, headers) => { res.status = code; res.headers = headers; };
   const done = pipeline(res, fs.createWriteStream(file));
-  await exportPackage(res, store);
+  await exportPackage(res, store, opts);
   await done;
   return res;
 }
@@ -108,6 +108,56 @@ test('package stores shared scene music once and restores the silent slot', asyn
   await importPackage(upload(zip), store);
   assert.deepEqual(store.show.sceneMusic, { brb: track, ending: track, waiting: null });
   assert.equal(fs.readFileSync(media, 'utf8'), 'RIFF0000WAVE');
+});
+
+test('zip64 export and import round-trip cleanly with 64-bit headers', async () => {
+  const store = new Store();
+  fs.mkdirSync(WAITING_DIR, { recursive: true });
+  fs.writeFileSync(path.join(PARTNER_DIR, 'z64-1.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
+  fs.writeFileSync(path.join(WAITING_DIR, CLIP), Buffer.alloc(4096, 9));
+  store.show.info.topic = 'ทดสอบ ZIP64';
+  store.show.partners = [{ id: 'z1', name: 'Z64', tier: 'main', on: true, logo: 'z64-1.svg' }];
+  store.show.waitingClips = [{ file: CLIP, name: 'clip64.mp4' }];
+  store.show.sceneMusic = {};
+  store.saveShow();
+
+  const zip = path.join(dir, 'out64.zip');
+  const res = await exportTo(store, zip, { forceZip64: true });
+  const raw = fs.readFileSync(zip);
+  assert.equal(res.headers['Content-Length'], raw.length);
+  // ZIP64 EOCD (0x06064b50) and ZIP64 Locator (0x07064b50) sit directly before the 22-byte EOCD.
+  assert.equal(raw.readUInt32LE(raw.length - 22 - 20), 0x07064b50);
+  assert.equal(raw.readUInt32LE(raw.length - 22 - 20 - 56), 0x06064b50);
+
+  const entries = await readZip(zip);
+  assert.deepEqual(entries.map((e) => e.name).sort(), ['iconnex.json', 'partners/z64-1.svg', 'show.json', `waiting-clips/${CLIP}`]);
+
+  fs.rmSync(path.join(PARTNER_DIR, 'z64-1.svg'));
+  fs.rmSync(path.join(WAITING_DIR, CLIP));
+  store.show.info.topic = 'อื่น';
+  store.show.partners = [];
+  store.show.waitingClips = [];
+  const result = await importPackage(upload(zip), store);
+  assert.deepEqual(result, { partners: 1, clips: 1, files: 2 });
+  assert.equal(store.show.info.topic, 'ทดสอบ ZIP64');
+  assert.equal(fs.readFileSync(path.join(WAITING_DIR, CLIP)).length, 4096);
+});
+
+test('import sanitizes unsafe guest URLs/obs names, invalid colors, and malformed arrays', async () => {
+  const store = new Store();
+  store.show.guests = [{ id: 'g1', name: 'แขก', obs: 'Desktop Audio', url: 'file:///C:/Windows/win.ini' }];
+  store.show.speakers = [null, { id: '" onclick="alert(1)', name: 'สมชาย', role: 'พิธีกร' }];
+  store.show.brand.blue = 'red;background:url(x)';
+  store.show.lowerThirdSeconds = '" onerror="alert(1)';
+  const zip = path.join(dir, 'malformed.zip');
+  await exportTo(store, zip);
+  await importPackage(upload(zip), store);
+  assert.equal(store.show.guests[0].url, '');
+  assert.match(store.show.guests[0].obs, /^IX Guest /);
+  assert.equal(store.show.speakers.length, 1);
+  assert.match(store.show.speakers[0].id, /^[\w-]+$/);
+  assert.equal(store.show.brand.blue, '#0047AF');
+  assert.equal(store.show.lowerThirdSeconds, 8);
 });
 
 test.after(() => fs.rmSync(dir, { recursive: true, force: true }));

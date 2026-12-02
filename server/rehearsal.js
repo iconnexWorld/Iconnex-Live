@@ -18,7 +18,8 @@ export function startAutoRehearsal(live) {
     throw new Error('เข้าโหมดซ้อมและติดตั้งฉากรอเริ่มรายการก่อนทดสอบ');
   }
   if (state.stream.active || state.record.active || state.install?.running || state.safe.active
-    || live.outputChange || live.safeChange || live.programChange || live.booth?.busy || live.booth?.current) {
+    || live.outputChange || live.safeChange || live.programChange || live.booth?.busy || live.booth?.current
+    || live.replay?.busy || live.replay?.playing) {
     throw new Error('หยุดอัด ออกจาก Safe และรอให้ OBS ทำงานปัจจุบันเสร็จก่อนทดสอบ');
   }
 
@@ -183,6 +184,7 @@ async function execute(live, run) {
         recordingError = failure;
       }
       await offline();
+      await live.safeChange?.catch(() => {});
       await live.changeProgram(async () => {
         await offline();
         if (await program() !== original.program) {

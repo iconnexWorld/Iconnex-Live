@@ -7,7 +7,7 @@ import { isIP } from 'node:net';
 import { timingSafeEqual, createHash } from 'node:crypto';
 import { exec, spawn } from 'node:child_process';
 import QRCode from 'qrcode';
-import { Store, ROOT, BRAND_DIR, PARTNER_DIR, TEMPLATE_DIR, SCENE_MUSIC_DIR, BRAND_SLOTS, newId, removePartnerLogo } from './store.js';
+import { Store, ROOT, DATA_DIR, BRAND_DIR, PARTNER_DIR, TEMPLATE_DIR, SCENE_MUSIC_DIR, BRAND_SLOTS, newId, removePartnerLogo } from './store.js';
 import { ObsClient } from './obs.js';
 import { Hub } from './hub.js';
 import { Live } from './live.js';
@@ -38,6 +38,7 @@ let port = store.station.httpPort;
 let shuttingDown = false;
 let activeUploads = 0;
 let importingShow = false;
+const mjpegStreams = new Set();
 
 // Overlays must be reachable from wherever OBS runs.
 function overlayBase() {
@@ -48,6 +49,8 @@ const urls = {
   music: (file) => overlayBase() + '/media/scene-music/' + encodeURIComponent(file) + '?k=' + store.station.overlayKey,
   overlay: (sceneId) => `${overlayBase()}/overlay/?scene=${sceneId}&k=${store.station.overlayKey}`,
   transition: () => `${overlayBase()}/overlay/?scene=transition&k=${store.station.overlayKey}`,
+  circleMask: (c = { w: 1920, h: 1080 }, cam = { x: 1560, y: 596, w: 320 }) =>
+    `${overlayBase()}/overlay/circle-mask.html?w=${c.w}&h=${c.h}&x=${cam.x}&y=${cam.y}&d=${cam.w}&k=${store.station.overlayKey}`,
   clip: (file) => `${overlayBase()}/media/waiting/${encodeURIComponent(file)}?k=${store.station.overlayKey}`
 };
 
@@ -254,7 +257,9 @@ async function handle(req, res) {
       if (live.programChange || live.safeChange) return sendJson(res, 409, { error: 'รอให้เปลี่ยน Scene เสร็จก่อนปิดโปรแกรม' });
       if (live.deviceChange) return sendJson(res, 409, { error: 'รอให้ตั้งค่าอุปกรณ์หรือฉากเสร็จก่อนปิดโปรแกรม' });
       if (live.booth.busy || live.booth.current) return sendJson(res, 409, { error: 'กลับจากคลิปบูธก่อนปิดโปรแกรม' });
+      if (live.replay.busy || live.replay.playing) return sendJson(res, 409, { error: 'หยุดเล่น Replay ก่อนปิดโปรแกรม' });
       if (activeUploads) return sendJson(res, 409, { error: 'รอให้อัปโหลดคลิปเสร็จก่อนปิดโปรแกรม' });
+      live.chat.stop();
       store.saveShow();
       shuttingDown = true;
       sendJson(res, 200, { ok: true });
@@ -269,7 +274,7 @@ async function handle(req, res) {
     if (p === '/api/action' && req.method === 'POST') {
       const action = await readJson(req);
       if (typeof action?.type !== 'string') return sendJson(res, 400, { error: 'คำสั่งไม่ถูกต้อง' });
-      if (importingShow && (['loadDemoShow', 'rehearsalAuto', 'rundownStart'].includes(action.type) || (action.on && ['stream', 'record'].includes(action.type)))) {
+      if (importingShow && (['loadDemoShow', 'rehearsalAuto', 'rundownStart', 'rundownUpdateQueue', 'format'].includes(action.type) || (action.on && ['stream', 'record'].includes(action.type)))) {
         return sendJson(res, 409, { error: 'รอให้นำเข้า Show Package เสร็จก่อน' });
       }
       const result = await live.action(action);
@@ -294,6 +299,7 @@ async function handle(req, res) {
       return sendJson(res, 200, { ok: true, folder: IMPORT_DIR });
     }
     if (p === '/api/waiting-clip' && req.method === 'PUT') {
+      if (importingShow) { req.resume(); return sendJson(res, 409, { error: 'รอให้นำเข้า Show Package เสร็จก่อน' }); }
       activeUploads++;
       try { await uploadWaitingClip(req, store, url.searchParams.get('use') !== 'booth'); }
       finally { activeUploads--; }
@@ -349,6 +355,9 @@ async function handle(req, res) {
       if (live.booth.busy || live.booth.current?.clip.file === waitingClip[1]) {
         return sendJson(res, 409, { error: 'รอให้คลิปหยุดเล่นก่อนลบ' });
       }
+      if (live.rundown?.active && live.rundown.run?.steps?.some((step) => step.type === 'clip' && step.file === waitingClip[1])) {
+        return sendJson(res, 409, { error: 'คลิปนี้อยู่ในลำดับรายการที่กำลังรัน · เอาออกจากคิวก่อนหรือรอให้จบก่อนลบ' });
+      }
       if (!await removeWaitingClip(store, waitingClip[1])) return sendJson(res, 404, { error: 'ไม่พบคลิปนี้' });
       hub.changed();
       await live.clearMissingMedia();
@@ -358,10 +367,12 @@ async function handle(req, res) {
     if (p === '/api/token/reset' && req.method === 'POST') {
       const t = store.resetToken();
       hub.kickPanels();
+      for (const streamRes of mjpegStreams) { try { streamRes.end(); } catch {} }
+      mjpegStreams.clear();
       return sendJson(res, 200, { token: t });
     }
     if (p === '/api/obs' && req.method === 'POST') {
-      if (live.booth.busy || live.booth.current) return sendJson(res, 409, { error: 'กลับจากคลิปบูธก่อนเปลี่ยนการเชื่อมต่อ OBS' });
+      if (live.booth.busy || live.booth.current || live.replay.busy || live.replay.playing) return sendJson(res, 409, { error: 'กลับจากคลิปก่อนเปลี่ยนการเชื่อมต่อ OBS' });
       const b = await readJson(req);
       const previous = store.station.obs;
       const o = { ...previous };
@@ -385,7 +396,7 @@ async function handle(req, res) {
     if (p === '/api/install' && req.method === 'POST') {
       if (!obs.status.connected) return sendJson(res, 409, { error: 'เชื่อมต่อ OBS ก่อนติดตั้ง Scene' });
       if (importingShow) return sendJson(res, 409, { error: 'รอให้นำเข้า Show Package เสร็จก่อน' });
-      if (live.state.install.running || live.programChange || live.safeChange || live.deviceChange || live.sceneEditing || live.booth.busy || live.booth.current) return sendJson(res, 409, { error: 'รอให้ OBS ทำงานปัจจุบันเสร็จก่อนติดตั้ง Scene' });
+      if (live.state.install.running || live.programChange || live.safeChange || live.deviceChange || live.sceneEditing || live.booth.busy || live.booth.current || live.replay.busy || live.replay.playing) return sendJson(res, 409, { error: 'รอให้ OBS ทำงานปัจจุบันเสร็จก่อนติดตั้ง Scene' });
       if (live.state.stream.active || live.state.record.active) return sendJson(res, 409, { error: 'หยุดไลฟ์หรือบันทึกก่อนติดตั้ง Scene' });
       live.install().catch((e) => console.warn('[install]', e.message));
       return sendJson(res, 202, { ok: true });
@@ -412,19 +423,24 @@ async function handle(req, res) {
     if (p === '/api/program.mjpg' && req.method === 'GET') {
       // One long response; each part is a frame. Paused frames (no shot) just aren't sent.
       res.writeHead(200, { 'Content-Type': 'multipart/x-mixed-replace; boundary=ixframe', 'Cache-Control': 'no-store' });
+      mjpegStreams.add(res);
       let open = true;
-      res.on('close', () => { open = false; });
+      res.on('close', () => { open = false; mjpegStreams.delete(res); });
       let last = null;
-      while (open) {
-        const buf = await sceneShot('program');
-        // Slow device: drop frames instead of queueing them up.
-        if (buf && buf !== last && !res.writableNeedDrain) {
-          last = buf;
-          res.write(`--ixframe\r\nContent-Type: image/jpeg\r\nContent-Length: ${buf.length}\r\n\r\n`);
-          res.write(buf);
-          res.write('\r\n');
+      try {
+        while (open && !res.destroyed && !res.writableEnded) {
+          const buf = await sceneShot('program');
+          // Slow device: drop frames instead of queueing them up.
+          if (open && !res.destroyed && !res.writableEnded && buf && buf !== last && !res.writableNeedDrain) {
+            last = buf;
+            res.write(`--ixframe\r\nContent-Type: image/jpeg\r\nContent-Length: ${buf.length}\r\n\r\n`);
+            res.write(buf);
+            res.write('\r\n');
+          }
+          await new Promise((r) => setTimeout(r, 40));
         }
-        await new Promise((r) => setTimeout(r, 40));
+      } finally {
+        mjpegStreams.delete(res);
       }
       return;
     }
@@ -437,6 +453,8 @@ async function handle(req, res) {
     // Partner, event and client logos all live in PARTNER_DIR and are served from /media/partners/.
     const logo = p.match(/^\/api\/(?:partners\/([\w-]+)|(event|client)|brand\/([a-z-]+))\/logo$/);
     if (logo && req.method === 'POST') {
+      if (importingShow) { req.resume(); return sendJson(res, 409, { error: 'รอให้นำเข้า Show Package เสร็จก่อน' }); }
+      const targetShow = store.show;
       const brandSlot = logo[3];
       // Brand logos live in show.brand.logos[slot]; a getter/setter pair lets them share the upload path below.
       const brandOwner = (logos) => logos && { get logo() { return logos[brandSlot]; }, set logo(file) { logos[brandSlot] = file || ''; } };
@@ -446,6 +464,7 @@ async function handle(req, res) {
       const ext = IMAGE_EXT[(req.headers['content-type'] || '').split(';')[0]];
       if (!ext) return sendJson(res, 415, { error: 'รองรับ PNG, JPG, WEBP, SVG' });
       const buf = await readBody(req, 5 * 1024 * 1024);
+      if (importingShow || store.show !== targetShow) return sendJson(res, 409, { error: 'ข้อมูลรายการเปลี่ยนระหว่างอัปโหลดโลโก้' });
       const partner = owner();
       if (!partner) return sendJson(res, 404, { error: 'ไม่พบ Partner' });
       if (!validLogo(buf, ext)) return sendJson(res, 400, { error: 'ไฟล์โลโก้ไม่ตรงกับชนิดรูปภาพ' });
@@ -482,7 +501,8 @@ const server = http.createServer({ requestTimeout: 0, headersTimeout: 60000 }, (
 
 // Overlays connect over WebSocket (see ws.js for why).
 server.on('upgrade', (req, socket, head) => {
-  const url = new URL(req.url, 'http://x');
+  let url;
+  try { url = new URL(req.url, 'http://x'); } catch { return socket.destroy(); }
   if (url.pathname !== '/ws') return socket.destroy();
   const role = safeEq(url.searchParams.get('k'), store.station.overlayKey) ? 'overlay' : safeEq(url.searchParams.get('t'), store.station.token) ? 'panel' : null;
   if (!role) {
@@ -537,9 +557,22 @@ function listen(tries = 0) {
   server.listen(port, '0.0.0.0');
 }
 
+const RUNTIME_FILE = path.join(DATA_DIR, '.runtime.json');
+function writeRuntime() {
+  try { fs.writeFileSync(RUNTIME_FILE, JSON.stringify({ pid: process.pid, port })); } catch {}
+}
+function clearRuntime() {
+  try {
+    const cur = JSON.parse(fs.readFileSync(RUNTIME_FILE, 'utf8'));
+    if (cur.pid === process.pid) fs.unlinkSync(RUNTIME_FILE);
+  } catch {}
+}
+process.once('exit', clearRuntime);
+
 async function onReady() {
   store.saveShow();
   store.saveStation();
+  writeRuntime();
   const local = `http://localhost:${port}/panel/?t=${store.station.token}`;
   const nets = lanAddresses();
   console.log('\n  Iconnex Live พร้อมใช้งาน');

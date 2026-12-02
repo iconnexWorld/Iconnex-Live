@@ -3,7 +3,7 @@
 // Never touches other scene collections (ADR 0002).
 import fs from 'node:fs';
 import path from 'node:path';
-import { COLLECTION, SCENES, SRC, CANVAS, FULL_FRAME, talkFrames, PRESENTATION, PRES_FULL, PRES_CAM_SCENE, inner, sceneByObsName, BOOTH_DECKS, BOOTH_OVERLAY, BOOTH_SCREEN, MUSIC_SLOTS } from './scenes.js';
+import { COLLECTION, SCENES, SRC, CANVAS, canvasFor, fullFrameFor, normalizeFormat, talkFrames, presentationFor, presFullFor, PRES_CAM_SCENE, inner, sceneByObsName, BOOTH_DECKS, BOOTH_OVERLAY, BOOTH_SCREEN, REPLAY_SCENE, MUSIC_SLOTS } from './scenes.js';
 import { MANAGED_INPUT } from './devices.js';
 import { DATA_DIR } from './store.js';
 import { circleMaskPng } from './png.js';
@@ -11,10 +11,8 @@ import { circleMaskPng } from './png.js';
 const SCENE = Object.fromEntries(SCENES.map((s) => [s.id, s.obs]));
 const RES = { 1080: '1920x1080', 720: '1280x720' };
 export const CIRCLE_MASK = 'IX Circle Mask';
+export const CIRCLE_MASK_MATTE = 'IX Circle Mask Matte';
 export const VIDEO_RESTORE_FAILED = 'VIDEO_RESTORE_FAILED';
-// shortcut: OBS reads the mask from this machine's disk, so with OBS on another computer the
-// full-screen camera shows square; send the PNG over (or draw it with a shader) if that setup matters.
-const MASK_FILE = path.join(DATA_DIR, 'presentation-circle-mask.png');
 export const FX = { gain: 'IX Gain', noise: 'IX Noise Suppression', comp: 'IX Compressor', limiter: 'IX Limiter' };
 export const COMP_PRESETS = {
   speech: { ratio: 4, threshold: -18, attack_time: 6, release_time: 60, output_gain: 0 },
@@ -28,7 +26,7 @@ const KIND_CHOICES = {
   browser: ['browser_source'],
   media: ['ffmpeg_source']
 };
-const browserSettings = (url, rerouteAudio = false) => ({ url, width: CANVAS.w, height: CANVAS.h, fps_custom: false, reroute_audio: rerouteAudio, shutdown: false, restart_when_active: false, css: '' });
+const browserSettings = (url, rerouteAudio = false, canvas = CANVAS) => ({ url, width: canvas.w, height: canvas.h, fps_custom: false, reroute_audio: rerouteAudio, shutdown: false, restart_when_active: false, css: '' });
 
 export function frameMatches(t = {}, rect, fill = false) {
   const geometry = [t.positionX - rect.x, t.positionY - rect.y, t.boundsWidth - rect.w, t.boundsHeight - rect.h, t.rotation];
@@ -59,9 +57,16 @@ export const DEVICE_PROP = {
 };
 
 export class Installer {
-  constructor(obs, manual = () => false) {
+  constructor(obs, manual = () => false, opts = {}) {
     this.obs = obs;
     this.kinds = null;
+    this.opts = opts;
+    this.isRemote = () => !!opts.isRemote?.();
+    this.maskUrl = (canvas, cam) => opts.maskUrl?.(canvas, cam) || '';
+    this.format = () => normalizeFormat(opts.format?.());
+    this.canvas = () => canvasFor(this.format());
+    this.fullFrame = () => fullFrameFor(this.format());
+    this.maskFile = () => path.join(DATA_DIR, this.format() === '9:16' ? 'presentation-circle-mask-9x16.png' : 'presentation-circle-mask.png');
     this.isManual = (name) => manual(name === PRES_CAM_SCENE ? 'presentation' : sceneByObsName(name)?.id);
   }
 
@@ -80,7 +85,7 @@ export class Installer {
   /** Empty the file path of IX music and booth decks whose file is gone, so OBS stops asking about missing files at start. */
   async clearMissingMedia() {
     const existing = await this.inputNames();
-    const managed = [SRC.music, SRC.sharedMusic, ...Object.values(MUSIC_SLOTS).map((slot) => slot.input), ...BOOTH_DECKS.map((deck) => deck.input)];
+    const managed = [SRC.music, SRC.sharedMusic, ...Object.values(MUSIC_SLOTS).map((slot) => slot.input), ...BOOTH_DECKS.map((deck) => deck.input), REPLAY_SCENE.input];
     const cleared = [];
     for (const inputName of managed.filter((name) => existing.has(name))) {
       const { inputSettings } = await this.obs.call('GetInputSettings', { inputName });
@@ -102,19 +107,45 @@ export class Installer {
       await this.obs.call('CreateScene', { sceneName: deck.obs });
     }
     if (existing.has(deck.input)) await this.obs.call('SetInputMute', { inputName: deck.input, inputMuted: true });
+    const frame = this.fullFrame();
     const ids = await this.ensureInput(deck.input, kind, settings, [deck.obs], existing);
     await this.obs.call('SetInputMute', { inputName: deck.input, inputMuted: true });
-    await this.place(deck.obs, ids[deck.obs], { x: 0, y: 0, w: CANVAS.w, h: CANVAS.h });
+    await this.place(deck.obs, ids[deck.obs], frame);
     // Graphics above the clip, then the Logo Wipe on top so it covers the switch here too.
     const browser = await this.kind('browser');
-    const overlay = await this.ensureInput(BOOTH_OVERLAY, browser, existing.has(BOOTH_OVERLAY) ? null : browserSettings(overlayUrl), [deck.obs], existing);
+    const overlay = await this.ensureInput(BOOTH_OVERLAY, browser, existing.has(BOOTH_OVERLAY) ? null : browserSettings(overlayUrl, false, frame), [deck.obs], existing);
     if (existing.get(BOOTH_OVERLAY) === browser) await this.refreshBrowserUrl(BOOTH_OVERLAY, overlayUrl);
-    await this.place(deck.obs, overlay[deck.obs], { x: 0, y: 0, w: CANVAS.w, h: CANVAS.h });
+    await this.place(deck.obs, overlay[deck.obs], frame);
     await this.toTop(deck.obs, overlay[deck.obs]);
     if (existing.get(SRC.transition) === browser) {
       const wipe = await this.ensureInput(SRC.transition, browser, null, [deck.obs], existing);
-      await this.place(deck.obs, wipe[deck.obs], { x: 0, y: 0, w: CANVAS.w, h: CANVAS.h });
+      await this.place(deck.obs, wipe[deck.obs], frame);
       await this.toTop(deck.obs, wipe[deck.obs]);
+    }
+  }
+
+  async prepareReplay(settings, overlayUrl) {
+    const [{ scenes }, existing] = await Promise.all([this.obs.call('GetSceneList'), this.inputNames()]);
+    const kind = await this.kind('media');
+    if (existing.has(REPLAY_SCENE.input) && existing.get(REPLAY_SCENE.input) !== kind) {
+      throw new Error(`${REPLAY_SCENE.input} ต้องเป็น Media Source`);
+    }
+    if (!scenes.some((scene) => scene.sceneName === REPLAY_SCENE.obs)) {
+      await this.obs.call('CreateScene', { sceneName: REPLAY_SCENE.obs });
+    }
+    const frame = this.fullFrame();
+    const ids = await this.ensureInput(REPLAY_SCENE.input, kind, settings, [REPLAY_SCENE.obs], existing);
+    await this.place(REPLAY_SCENE.obs, ids[REPLAY_SCENE.obs], frame);
+    const browser = await this.kind('browser');
+    const hadOverlay = existing.get(REPLAY_SCENE.overlay) === browser;
+    const overlay = await this.ensureInput(REPLAY_SCENE.overlay, browser, existing.has(REPLAY_SCENE.overlay) ? null : browserSettings(overlayUrl, false, frame), [REPLAY_SCENE.obs], existing);
+    if (hadOverlay) await this.refreshBrowserUrl(REPLAY_SCENE.overlay, overlayUrl);
+    await this.place(REPLAY_SCENE.obs, overlay[REPLAY_SCENE.obs], frame);
+    await this.toTop(REPLAY_SCENE.obs, overlay[REPLAY_SCENE.obs]);
+    if (existing.get(SRC.transition) === browser) {
+      const wipe = await this.ensureInput(SRC.transition, browser, null, [REPLAY_SCENE.obs], existing);
+      await this.place(REPLAY_SCENE.obs, wipe[REPLAY_SCENE.obs], frame);
+      await this.toTop(REPLAY_SCENE.obs, wipe[REPLAY_SCENE.obs]);
     }
   }
 
@@ -122,10 +153,13 @@ export class Installer {
     const [{ scenes }, existing] = await Promise.all([this.obs.call('GetSceneList'), this.inputNames()]);
     if (!scenes.some((scene) => scene.sceneName === BOOTH_SCREEN.obs)) await this.obs.call('CreateScene', { sceneName: BOOTH_SCREEN.obs });
     const browser = await this.kind('browser');
+    const frame = this.fullFrame();
     // Audio routed into OBS so it can go to the booth speakers (monitor only) and never into the stream mix.
-    const ids = await this.ensureInput(BOOTH_SCREEN.input, browser, existing.has(BOOTH_SCREEN.input) ? null : browserSettings(url, true), [BOOTH_SCREEN.obs], existing);
+    const existed = existing.has(BOOTH_SCREEN.input);
+    const ids = await this.ensureInput(BOOTH_SCREEN.input, browser, existed ? null : browserSettings(url, true, frame), [BOOTH_SCREEN.obs], existing);
+    if (existed) await this.obs.call('SetInputSettings', { inputName: BOOTH_SCREEN.input, inputSettings: { reroute_audio: true }, overlay: true });
     await this.refreshBrowserUrl(BOOTH_SCREEN.input, url);
-    await this.place(BOOTH_SCREEN.obs, ids[BOOTH_SCREEN.obs], { x: 0, y: 0, w: CANVAS.w, h: CANVAS.h });
+    await this.place(BOOTH_SCREEN.obs, ids[BOOTH_SCREEN.obs], frame);
   }
 
   async itemId(sceneName, sourceName) {
@@ -192,8 +226,11 @@ export class Installer {
       // Mute before routing so an upgraded scene cannot put clip audio on air by itself.
       await this.obs.call('SetInputMute', { inputName: name, inputMuted: true });
     }
-    if (enableAudio || inputSettings.url !== url || inputSettings.shutdown || inputSettings.restart_when_active) {
-      await this.obs.call('SetInputSettings', { inputName: name, inputSettings: browserSettings(url, waiting || !!inputSettings.reroute_audio), overlay: true });
+    const canvas = this.canvas();
+    const sizeChanged = (Number.isFinite(inputSettings.width) && inputSettings.width !== canvas.w)
+      || (Number.isFinite(inputSettings.height) && inputSettings.height !== canvas.h);
+    if (enableAudio || sizeChanged || inputSettings.url !== url || inputSettings.shutdown || inputSettings.restart_when_active) {
+      await this.obs.call('SetInputSettings', { inputName: name, inputSettings: browserSettings(url, waiting || !!inputSettings.reroute_audio, canvas), overlay: true });
       return true;
     }
     return false;
@@ -203,11 +240,12 @@ export class Installer {
     const { id, obs: sceneName } = scene;
     const name = SRC.overlay(id);
     const waiting = id === 'waiting';
-    const settings = waiting && existing.has(name) ? null : browserSettings(url);
+    const frame = this.fullFrame();
+    const settings = waiting && existing.has(name) ? null : browserSettings(url, false, frame);
     const items = await this.ensureInput(name, browser, settings, [sceneName], existing);
     if (waiting) await this.refreshBrowserUrl(name, url);
     const sceneItemId = items[sceneName];
-    await this.place(sceneName, sceneItemId, { x: 0, y: 0, w: CANVAS.w, h: CANVAS.h });
+    await this.place(sceneName, sceneItemId, frame);
     await this.toTop(sceneName, sceneItemId);
     if (enable) await this.obs.call('SetSceneItemEnabled', { sceneName, sceneItemId, sceneItemEnabled: true });
   }
@@ -216,7 +254,8 @@ export class Installer {
     scenes = scenes.filter(({ obs }) => !this.isManual(obs));
     if (!scenes.length) return false;
     const obs = this.obs;
-    const settings = browserSettings(url);
+    const frame = this.fullFrame();
+    const settings = browserSettings(url, false, frame);
     const inputKind = existing.get(SRC.transition);
     let reloaded = true; // created or settings rewritten → page loads fresh
     if (!inputKind || reinstall) {
@@ -231,7 +270,7 @@ export class Installer {
       const { sceneItems } = await obs.call('GetSceneItemList', { sceneName });
       const item = sceneItems.find((i) => i.sourceName === SRC.transition);
       const sceneItemId = item?.sceneItemId ?? (await obs.call('CreateSceneItem', { sceneName, sourceName: SRC.transition, sceneItemEnabled: true })).sceneItemId;
-      if (!item || !inputKind || reinstall) await this.place(sceneName, sceneItemId, { x: 0, y: 0, w: CANVAS.w, h: CANVAS.h });
+      if (!item || !inputKind || reinstall) await this.place(sceneName, sceneItemId, frame);
       if (item && item.sceneItemIndex !== sceneItems.length - 1) {
         await obs.call('SetSceneItemIndex', { sceneName, sceneItemId, sceneItemIndex: sceneItems.length - 1 });
       }
@@ -279,10 +318,11 @@ export class Installer {
     else if (currentSceneCollectionName !== COLLECTION) await obs.call('SetCurrentSceneCollection', { sceneCollectionName: COLLECTION });
     this.kinds = null;
 
+    const canvas = this.canvas();
     try {
-      await obs.call('SetVideoSettings', { baseWidth: CANVAS.w, baseHeight: CANVAS.h, outputWidth: CANVAS.w, outputHeight: CANVAS.h, fpsNumerator: 30, fpsDenominator: 1 });
+      await obs.call('SetVideoSettings', { baseWidth: canvas.w, baseHeight: canvas.h, outputWidth: canvas.w, outputHeight: canvas.h, fpsNumerator: 30, fpsDenominator: 1 });
     } catch (e) {
-      log('ตั้งขนาดจอ 1920×1080 ไม่สำเร็จ: ' + e.message);
+      log(`ตั้งขนาดจอ ${canvas.w}×${canvas.h} ไม่สำเร็จ: ` + e.message);
     }
 
     log('สร้าง Scene');
@@ -318,7 +358,7 @@ export class Installer {
   }
 
   restoreScene(scene, ctx) {
-    const scoped = new Installer(this.obs, (id) => id !== scene.id);
+    const scoped = new Installer(this.obs, (id) => id !== scene.id, this.opts);
     return scoped.configureScenes(ctx, [scene], false);
   }
 
@@ -423,7 +463,7 @@ export class Installer {
       }
     };
     for (const { sceneName } of scenes) {
-      if (this.isManual(sceneName) || (!sceneByObsName(sceneName) && sceneName !== PRES_CAM_SCENE && !BOOTH_DECKS.some((deck) => deck.obs === sceneName))) await read(sceneName);
+      if (this.isManual(sceneName) || (!sceneByObsName(sceneName) && sceneName !== PRES_CAM_SCENE && sceneName !== BOOTH_SCREEN.obs && sceneName !== REPLAY_SCENE.obs && !BOOTH_DECKS.some((deck) => deck.obs === sceneName))) await read(sceneName);
     }
     return { inputs, scenes: seen };
   }
@@ -525,7 +565,7 @@ export class Installer {
     const automatic = (names) => names.filter((name) => !this.isManual(name));
     const content = automatic([SCENE.main, SCENE.talk, SCENE.presentation]);
     const cameraScenes = automatic([SCENE.main, SCENE.talk, PRES_CAM_SCENE]);
-    if (!this.isManual(SCENE.presentation)) await this.ensurePresCamScene(cameras);
+    if (!this.isManual(SCENE.presentation)) await this.ensurePresCamScene(cameras, existing);
     if (cameras.length && cameraScenes.length) {
       const kind = await this.kind('video');
       for (const cam of cameras) {
@@ -566,7 +606,7 @@ export class Installer {
    * Presentation shows its camera through a nested scene so a circle mask can be applied
    * to it (a filter on the camera itself would also cut it round in Main and Talk).
    */
-  async ensurePresCamScene(cameras) {
+  async ensurePresCamScene(cameras, existing) {
     const obs = this.obs;
     const { scenes } = await obs.call('GetSceneList');
     if (!scenes.some((s) => s.sceneName === PRES_CAM_SCENE)) await obs.call('CreateScene', { sceneName: PRES_CAM_SCENE });
@@ -576,25 +616,59 @@ export class Installer {
       const old = pres.get(cam.obs);
       if (old) await obs.call('RemoveSceneItem', { sceneName: SCENE.presentation, sceneItemId: old.sceneItemId });
     }
+    const frame = this.fullFrame();
+    const presFull = presFullFor(this.format());
     const parent = pres.get(PRES_CAM_SCENE);
     if (!parent) {
       const { sceneItemId } = await obs.call('CreateSceneItem', { sceneName: SCENE.presentation, sourceName: PRES_CAM_SCENE, sceneItemEnabled: true });
-      await this.place(SCENE.presentation, sceneItemId, FULL_FRAME);
+      await this.place(SCENE.presentation, sceneItemId, frame);
       // Above the shared screen, under the graphics.
       const overlay = pres.get(SRC.overlay('presentation'));
       if (overlay) await obs.call('SetSceneItemIndex', { sceneName: SCENE.presentation, sceneItemId, sceneItemIndex: overlay.sceneItemIndex });
     } else {
-      if (!frameMatches(await this.itemTransform(SCENE.presentation, parent), FULL_FRAME)) await this.place(SCENE.presentation, parent.sceneItemId, FULL_FRAME);
+      if (!frameMatches(await this.itemTransform(SCENE.presentation, parent), frame)) await this.place(SCENE.presentation, parent.sceneItemId, frame);
       await this.setEnabled(SCENE.presentation, parent, true);
     }
-    if (!fs.existsSync(MASK_FILE)) fs.writeFileSync(MASK_FILE, circleMaskPng(CANVAS.w, CANVAS.h, PRES_FULL.camera));
+    const maskUrl = this.maskUrl(frame, presFull.camera);
+    const remote = this.isRemote() && !!maskUrl;
     const { filters } = await obs.call('GetSourceFilterList', { sourceName: PRES_CAM_SCENE });
-    if (!filters.some((f) => f.filterName === CIRCLE_MASK)) {
-      await obs.call('CreateSourceFilter', {
-        sourceName: PRES_CAM_SCENE, filterName: CIRCLE_MASK, filterKind: 'mask_filter_v2',
-        filterSettings: { type: 'mask_alpha_filter.effect', image_path: MASK_FILE, stretch: false, color: 0xffffff, opacity: 1 }
-      });
-      await obs.call('SetSourceFilterEnabled', { sourceName: PRES_CAM_SCENE, filterName: CIRCLE_MASK, filterEnabled: false });
+    const current = filters.find((f) => f.filterName === CIRCLE_MASK);
+    const wantedKind = remote ? 'color_key_filter_v2' : 'mask_filter_v2';
+    if (current && current.filterKind && current.filterKind !== wantedKind) {
+      await obs.call('RemoveSourceFilter', { sourceName: PRES_CAM_SCENE, filterName: CIRCLE_MASK });
+    }
+    const needsFilter = !current || (current.filterKind && current.filterKind !== wantedKind);
+    if (remote) {
+      existing ??= await this.inputNames();
+      const browser = await this.kind('browser');
+      const hadMatte = existing.get(CIRCLE_MASK_MATTE) === browser;
+      const ids = await this.ensureInput(CIRCLE_MASK_MATTE, browser, existing.has(CIRCLE_MASK_MATTE) ? null : browserSettings(maskUrl, false, frame), [PRES_CAM_SCENE], existing);
+      if (hadMatte) await this.refreshBrowserUrl(CIRCLE_MASK_MATTE, maskUrl);
+      await this.place(PRES_CAM_SCENE, ids[PRES_CAM_SCENE], frame);
+      await this.toTop(PRES_CAM_SCENE, ids[PRES_CAM_SCENE]);
+      await this.obs.call('SetSceneItemEnabled', { sceneName: PRES_CAM_SCENE, sceneItemId: ids[PRES_CAM_SCENE], sceneItemEnabled: false });
+      if (needsFilter) {
+        await obs.call('CreateSourceFilter', {
+          sourceName: PRES_CAM_SCENE, filterName: CIRCLE_MASK, filterKind: 'color_key_filter_v2',
+          filterSettings: { key_color_type: 'custom', key_color: 0xffff00ff, similarity: 1, smoothness: 1 }
+        });
+        await obs.call('SetSourceFilterEnabled', { sourceName: PRES_CAM_SCENE, filterName: CIRCLE_MASK, filterEnabled: false });
+      }
+    } else {
+      const camItems = await this.sceneItems(PRES_CAM_SCENE);
+      const staleMatte = camItems.get(CIRCLE_MASK_MATTE);
+      if (staleMatte) await this.setEnabled(PRES_CAM_SCENE, staleMatte, false);
+      const maskPath = this.maskFile();
+      if (!fs.existsSync(maskPath)) fs.writeFileSync(maskPath, circleMaskPng(frame.w, frame.h, presFull.camera));
+      const filterSettings = { type: 'mask_alpha_filter.effect', image_path: maskPath, stretch: false, color: 0xffffff, opacity: 1 };
+      if (needsFilter) {
+        await obs.call('CreateSourceFilter', {
+          sourceName: PRES_CAM_SCENE, filterName: CIRCLE_MASK, filterKind: 'mask_filter_v2', filterSettings
+        });
+        await obs.call('SetSourceFilterEnabled', { sourceName: PRES_CAM_SCENE, filterName: CIRCLE_MASK, filterEnabled: false });
+      } else if (Object.hasOwn(current.filterSettings || {}, 'image_path') && current.filterSettings.image_path !== maskPath) {
+        await obs.call('SetSourceFilterSettings', { sourceName: PRES_CAM_SCENE, filterName: CIRCLE_MASK, filterSettings, overlay: true });
+      }
     }
   }
 
@@ -655,11 +729,12 @@ export class Installer {
   /** Position and show/hide every camera, screen and guest for the resolved layout. */
   async applyLayout(layout, devices, guests) {
     const { cameras, screens } = devices;
+    const frame = this.fullFrame();
     if (!this.isManual(SCENE.main)) {
       const main = await this.sceneItems(SCENE.main);
       for (const cam of cameras) {
         const it = main.get(cam.obs);
-        if (it) await this.place(SCENE.main, it.sceneItemId, FULL_FRAME);
+        if (it) await this.place(SCENE.main, it.sceneItemId, frame);
       }
     }
     await this.applyPresLayout(layout, devices);
@@ -672,6 +747,10 @@ export class Installer {
   async applyPresLayout(layout, { cameras, screens }) {
     if (this.isManual(SCENE.presentation)) return;
     const full = layout.pres === 'full';
+    const format = this.format();
+    const frame = fullFrameFor(format);
+    const presGeom = presentationFor(format);
+    const presFull = presFullFor(format);
     const [cams, pres, { filters }] = await Promise.all([
       this.sceneItems(PRES_CAM_SCENE), this.sceneItems(SCENE.presentation), this.obs.call('GetSourceFilterList', { sourceName: PRES_CAM_SCENE })
     ]);
@@ -681,18 +760,28 @@ export class Installer {
     }
     const mask = filters.find((filter) => filter.filterName === CIRCLE_MASK);
     if (full && !mask) throw new Error('ฉากนำเสนอขาด Mask กล้องวงกลม · ซ่อม Scene แล้วลองใหม่');
+    const matte = cams.get(CIRCLE_MASK_MATTE);
     const setMask = (filterEnabled) => this.obs.call('SetSourceFilterEnabled', { sourceName: PRES_CAM_SCENE, filterName: CIRCLE_MASK, filterEnabled });
     // Mask first when going round, last when going back, so the camera never shows square.
-    if (full && !mask.filterEnabled) await setMask(true);
+    if (full) {
+      if (matte) {
+        await this.toTop(PRES_CAM_SCENE, matte.sceneItemId);
+        await this.setEnabled(PRES_CAM_SCENE, matte, true);
+      }
+      if (!mask.filterEnabled) await setMask(true);
+    }
     for (const cam of cameras) {
       const it = cams.get(cam.obs);
-      if (it) await this.fillCrop(PRES_CAM_SCENE, it.sceneItemId, full ? PRES_FULL.camera : inner(PRESENTATION.camera));
+      if (it) await this.fillCrop(PRES_CAM_SCENE, it.sceneItemId, full ? presFull.camera : inner(presGeom.camera));
     }
     for (const scr of screens) {
       const it = pres.get(scr.obs);
-      if (it) await this.place(SCENE.presentation, it.sceneItemId, full ? { x: 0, y: 0, w: CANVAS.w, h: CANVAS.h } : inner(PRESENTATION.screen));
+      if (it) await this.place(SCENE.presentation, it.sceneItemId, full ? frame : inner(presGeom.screen));
     }
-    if (!full && mask?.filterEnabled) await setMask(false);
+    if (!full) {
+      if (mask?.filterEnabled) await setMask(false);
+      if (matte) await this.setEnabled(PRES_CAM_SCENE, matte, false);
+    }
   }
 
   /** Talk: each box shows one camera or guest; sources without a box are hidden. */
@@ -700,7 +789,7 @@ export class Installer {
     if (this.isManual(SCENE.talk)) return;
     const sceneName = SCENE.talk;
     const items = await this.sceneItems(sceneName);
-    const frames = talkFrames(layout.talk.length);
+    const frames = talkFrames(layout.talk.length, this.format());
     const boxOf = new Map(layout.talk.map((b, i) => [b.obs, i]));
     for (const src of [...cameras, ...guests]) {
       const it = items.get(src.obs);

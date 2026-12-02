@@ -1,15 +1,15 @@
 // OBS → state: reads scenes, outputs and audio from OBS and mirrors OBS events
 // into Live.state. Base class of Live (live.js); methods use Live's fields.
-import { BOOTH_DECKS, BOOTH_OVERLAY, BOOTH_SCREEN, COLLECTION, FULL_FRAME, PRESENTATION, PRES_CAM_SCENE, PRES_FULL, SCENES, SRC, MUSIC_SLOTS, MUSIC_SCENE_IDS, inner, sceneById, sceneByObsName, talkFrames } from './scenes.js';
-import { CIRCLE_MASK, DEVICE_PROP, FX, frameMatches } from './installer.js';
+import { BOOTH_DECKS, BOOTH_OVERLAY, BOOTH_SCREEN, COLLECTION, fullFrameFor, presentationFor, PRES_CAM_SCENE, presFullFor, REPLAY_SCENE, SCENES, SRC, MUSIC_SLOTS, MUSIC_SCENE_IDS, inner, normalizeFormat, sceneById, sceneByObsName, talkFrames } from './scenes.js';
+import { CIRCLE_MASK, CIRCLE_MASK_MATTE, DEVICE_PROP, FX, frameMatches } from './installer.js';
 import { MANAGED_INPUT, speakingNow } from './devices.js';
 import { pngHasPicture } from './png.js';
 import { sceneMusicTracks } from './scene-music.js';
 import { isLocalHost } from './net.js';
 
 export const WAITING_AUDIO = SRC.overlay('waiting');
-const SILENT_OVERLAYS = new Set([...SCENES.filter(({ id }) => id !== 'waiting').map(({ id }) => SRC.overlay(id)), BOOTH_OVERLAY]);
-const MANAGED_GRAPHICS = new Set([...SILENT_OVERLAYS, WAITING_AUDIO, SRC.transition, ...BOOTH_DECKS.map((deck) => deck.input)]);
+const SILENT_OVERLAYS = new Set([...SCENES.filter(({ id }) => id !== 'waiting').map(({ id }) => SRC.overlay(id)), BOOTH_OVERLAY, BOOTH_SCREEN.input, REPLAY_SCENE.overlay, CIRCLE_MASK_MATTE]);
+const MANAGED_GRAPHICS = new Set([...SILENT_OVERLAYS, WAITING_AUDIO, SRC.transition, ...BOOTH_DECKS.map((deck) => deck.input), REPLAY_SCENE.input]);
 const MIC_COLORS = ['teal', 'violet', 'rose', 'amber', 'blue', 'slate'];
 const PLAYING_MEDIA = new Set(['OBS_MEDIA_STATE_PLAYING', 'OBS_MEDIA_STATE_OPENING', 'OBS_MEDIA_STATE_BUFFERING']);
 const STOPPED_MEDIA = new Set(['OBS_MEDIA_STATE_NONE', 'OBS_MEDIA_STATE_STOPPED', 'OBS_MEDIA_STATE_ENDED']);
@@ -32,7 +32,7 @@ export class LiveSync {
     const installed = currentSceneCollectionName === COLLECTION && SCENES.every((s) => s.id === 'waiting' || names.has(s.obs));
     const customScenes = currentSceneCollectionName === COLLECTION
       // The booth screen scene feeds the venue projector only: never offer it as a Program scene.
-      ? scenes.filter(({ sceneName }) => sceneName !== PRES_CAM_SCENE && sceneName !== BOOTH_SCREEN.obs && !sceneByObsName(sceneName) && !BOOTH_DECKS.some((deck) => deck.obs === sceneName))
+      ? scenes.filter(({ sceneName }) => sceneName !== PRES_CAM_SCENE && sceneName !== BOOTH_SCREEN.obs && sceneName !== REPLAY_SCENE.obs && !sceneByObsName(sceneName) && !BOOTH_DECKS.some((deck) => deck.obs === sceneName))
         .sort((a, b) => a.sceneIndex - b.sceneIndex)
         .map(({ sceneName, sceneUuid }) => ({ id: customSceneId(sceneName, sceneUuid), obs: sceneName, uuid: sceneUuid }))
       : [];
@@ -80,6 +80,7 @@ export class LiveSync {
       [SRC.sharedMusic, 'เพลงต่อเนื่อง · รอ / พัก / จบ'],
       ...Object.values(MUSIC_SLOTS).map(({ input, label }) => [input, 'เพลง · ' + label]),
       ...BOOTH_DECKS.map((deck) => [deck.input, `คลิปบูธ ${deck.input.at(-1)}`]),
+      [REPLAY_SCENE.input, 'เสียงคลิป Replay'],
       ...cameras.map((c) => [c.obs, `เสียง${c.name}`]), ...guests.map((g) => [g.obs, g.name])
     ].filter(([name]) => name));
     const globals = new Set(Object.values(special).filter(Boolean));
@@ -165,6 +166,7 @@ export class LiveSync {
         });
         this.booth?.programChanged(d.sceneName);
         this.rundown?.programChanged(d.sceneName);
+        this.replay?.onProgramChanged(d.sceneName);
         break;
       case 'CurrentPreviewSceneChanged':
         this.events.scene++;
@@ -211,6 +213,9 @@ export class LiveSync {
       case 'CurrentSceneCollectionChanging':
         this.collectionChanging = true;
         this.sharedMusicReady = false;
+        this.booth?.cancelPending();
+        if (this.booth) this.booth.current = null;
+        this.replay?.reset();
         this.sceneRefresh++;
         this.audioRefresh++;
         this.set({ installed: false, waitingInstalled: false, customScenes: [], sceneSources: [], down: [], cameraConfigured: [], cameraFrames: {}, cameraOnAir: {} });
@@ -242,9 +247,14 @@ export class LiveSync {
           this.refreshAudio().catch(() => {});
         }
         break;
+      case 'ReplayBufferStateChanged':
+      case 'ReplayBufferSaved':
+        this.replay?.onEvent(type, d);
+        break;
       case 'MediaInputPlaybackEnded':
         if (d.inputName === SRC.sharedMusic) void this.syncSharedMusicPlayback();
         if (this.booth?.current?.deck.input === d.inputName) this.booth.poll();
+        if (d.inputName === REPLAY_SCENE.input) void this.replay?.poll();
         if (this.booth?.current?.mode === 'script' && this.booth.current.deck.input === d.inputName) void this.rundown?.tick();
         if (!isLocalHost(this.store.station?.obs?.host)) {
           const slot = Object.entries(MUSIC_SLOTS).find(([, config]) => config.loop && config.input === d.inputName);
@@ -284,31 +294,37 @@ export class LiveSync {
   }
 
   async poll() {
-    if (!this.obs.status.connected) return;
+    if (!this.obs.status.connected || this.polling) return;
+    this.polling = true;
     try {
-      const s = await this.obs.call('GetStats');
-      const drop = s.outputTotalFrames ? (100 * s.outputSkippedFrames) / s.outputTotalFrames : 0;
-      const stats = { fps: Math.round(s.activeFps), cpu: Math.round(s.cpuUsage), drop: Math.round(drop * 10) / 10 };
-      const patch = { stats };
-      const beforeStream = this.events.stream;
-      if (this.state.stream.active || this.state.rehearsal) {
-        const st = await this.obs.call('GetStreamStatus');
-        patch.stream = { active: st.outputActive, timecode: (st.outputTimecode || '').split('.')[0] };
+      try {
+        const s = await this.obs.call('GetStats');
+        const drop = s.outputTotalFrames ? (100 * s.outputSkippedFrames) / s.outputTotalFrames : 0;
+        const stats = { fps: Math.round(s.activeFps), cpu: Math.round(s.cpuUsage), drop: Math.round(drop * 10) / 10 };
+        const patch = { stats };
+        const beforeStream = this.events.stream;
+        if (this.state.stream.active || this.state.rehearsal) {
+          const st = await this.obs.call('GetStreamStatus');
+          patch.stream = { active: st.outputActive, timecode: (st.outputTimecode || '').split('.')[0] };
+        }
+        if (this.state.record.active) {
+          const before = this.events.record;
+          const rc = await this.obs.call('GetRecordStatus');
+          if (before === this.events.record) patch.record = { active: rc.outputActive, timecode: (rc.outputTimecode || '').split('.')[0] };
+        }
+        if (beforeStream !== this.events.stream) delete patch.stream;
+        this.set(patch);
+      } catch {}
+      if (++this.pollTick % 2 === 0) {
+        void this.restoreVideoLayout();
+        await this.probeCameras().catch(() => {});
       }
-      if (this.state.record.active) {
-        const before = this.events.record;
-        const rc = await this.obs.call('GetRecordStatus');
-        if (before === this.events.record) patch.record = { active: rc.outputActive, timecode: (rc.outputTimecode || '').split('.')[0] };
-      }
-      if (beforeStream !== this.events.stream) delete patch.stream;
-      this.set(patch);
-    } catch {}
-    if (++this.pollTick % 2 === 0) {
-      void this.restoreVideoLayout();
-      await this.probeCameras().catch(() => {});
+      await this.booth?.poll();
+      await this.replay?.poll();
+      await this.rundown?.tick();
+    } finally {
+      this.polling = false;
     }
-    await this.booth?.poll();
-    await this.rundown?.tick();
   }
 
   probeCameras() {
@@ -373,15 +389,19 @@ export class LiveSync {
 
   async checkCameraFrames(scene, layout, healthy) {
     const full = layout.pres === 'full';
-    const rects = scene === 'talk' ? talkFrames(layout.talk.length).map(inner)
-      : [scene === 'main' ? FULL_FRAME : full ? PRES_FULL.camera : inner(PRESENTATION.camera)];
+    const format = normalizeFormat(this.store.show?.format);
+    const fullFrame = fullFrameFor(format);
+    const presGeom = presentationFor(format);
+    const presFull = presFullFor(format);
+    const rects = scene === 'talk' ? talkFrames(layout.talk.length, format).map(inner)
+      : [scene === 'main' ? fullFrame : full ? presFull.camera : inner(presGeom.camera)];
     const placements = (scene === 'talk' ? layout.talk : [layout.camera])
       .map((camera, i) => ({ camera, rect: rects[i] })).filter(({ camera }) => camera && healthy.has(camera.id));
     if (!placements.length) return [];
     const sceneName = sceneById(scene).obs;
     if (scene === 'presentation') {
       const parent = (await this.installer.sceneItems(sceneName)).get(PRES_CAM_SCENE);
-      if (!parent?.sceneItemEnabled || !frameMatches(await this.installer.itemTransform(sceneName, parent), FULL_FRAME)) return [layout.camera.id];
+      if (!parent?.sceneItemEnabled || !frameMatches(await this.installer.itemTransform(sceneName, parent), fullFrame)) return [layout.camera.id];
       const { filters } = await this.obs.call('GetSourceFilterList', { sourceName: PRES_CAM_SCENE });
       if (!!filters.find((filter) => filter.filterName === CIRCLE_MASK)?.filterEnabled !== full) return [layout.camera.id];
     }

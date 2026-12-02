@@ -43,7 +43,9 @@ function matchesAudio(ext, bytes) {
 }
 
 export async function uploadSceneMusic(req) {
-  const name = decodeURIComponent(req.headers['x-ix-filename'] || '').split(/[\\/]/).pop();
+  let rawName = '';
+  try { rawName = decodeURIComponent(req.headers['x-ix-filename'] || ''); } catch { throw new Error('ชื่อไฟล์เพลงไม่ถูกต้อง'); }
+  const name = rawName.split(/[\\/]/).pop();
   const ext = path.extname(name).slice(1).toLowerCase();
   if (!Object.hasOwn(MUSIC_TYPES, ext)) throw new Error('เลือกไฟล์ MP3, M4A, AAC, WAV, OGG หรือ FLAC');
   if (Number(req.headers['content-length']) > MAX_MUSIC_BYTES) {

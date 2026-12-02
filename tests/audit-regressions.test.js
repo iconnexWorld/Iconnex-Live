@@ -101,3 +101,47 @@ test('changing the two guest links independently preserves both simultaneous upd
   ]);
   assert.deepEqual(guests.map((g) => g.url), ['https://example.com/guest-a', 'https://example.com/guest-b']);
 });
+
+test('scene action overlapping with enterSafe still restores mics after leaving BRB', async () => {
+  const unmuted = [];
+  const state = {
+    installed: true,
+    studio: false,
+    program: 'main',
+    programName: 'IX · Main',
+    safe: { active: false, prevScene: null, prevMutes: {} },
+    install: { running: false },
+    waitingInstalled: true
+  };
+  let finishSafe;
+  const safeChange = new Promise((r) => {
+    finishSafe = () => {
+      state.safe = { active: true, pending: false, prevScene: 'main', prevMutes: { 'IX Mic 1': false } };
+      r();
+    };
+  });
+  const live = Object.assign(Object.create(Live.prototype), {
+    state,
+    safeChange,
+    store: { show: {}, station: { manualScenes: [] } },
+    obs: { async call(type, args) { if (type === 'SetInputMute' && !args.inputMuted) unmuted.push(args.inputName); return {}; } },
+    hub: { changed() {} },
+    booth: { cancelPending() {} },
+    replay: { cancel() {} },
+    switchProgram: async () => { state.program = 'main'; state.programName = 'IX · Main'; }
+  });
+  const p = live.action({ type: 'scene', id: 'main' });
+  finishSafe();
+  await p;
+  assert.deepEqual(unmuted, ['IX Mic 1']);
+  assert.equal(state.safe.active, false);
+});
+
+test('talkChange rejects non-integer box index cleanly', async () => {
+  const live = Object.assign(Object.create(Live.prototype), {
+    state: { installed: false },
+    store: { show: { talk: { count: 2, names: true, boxes: [{ src: null, speakerId: null }, { src: null, speakerId: null }, { src: null, speakerId: null }, { src: null, speakerId: null }] }, speakers: [], guests: [] }, station: { devices: { cameras: [] } }, saveShow() {} },
+    hub: { changed() {} }
+  });
+  await assert.rejects(live.talkChange({ box: { index: 1.5, src: null } }), /ไม่พบกรอบนี้/);
+});

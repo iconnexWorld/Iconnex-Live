@@ -4,6 +4,14 @@ import { SCRIPT_FADE_MS } from './booth.js';
 const RUNNING = new Set(['running', 'paused', 'failed']);
 const MEDIA = 'OBS_WEBSOCKET_MEDIA_INPUT_ACTION_';
 
+function sameStep(a, b) {
+  if (!a && !b) return true;
+  if (!a || !b || a.type !== b.type) return false;
+  return a.type === 'clip'
+    ? a.file === b.file && (a.startMs || 0) === (b.startMs || 0) && (a.endMs ?? null) === (b.endMs ?? null)
+    : a.scene === b.scene && a.seconds === b.seconds;
+}
+
 export function validateRundown(value, show) {
   if (!value || !Array.isArray(value.steps) || value.steps.length > 40) throw new Error('ลำดับรายการต้องมีไม่เกิน 40 ขั้น');
   const clips = new Set(show.waitingClips.map(({ file }) => file));
@@ -48,7 +56,7 @@ export class Rundown {
   valid(run) {
     const { state, obs } = this.live;
     return this.run === run && this.active && obs.status.connected && obs.config === run.connection
-      && state.installed && !this.live.collectionChanging && (run.mode === 'live'
+      && state.installed && !this.live.collectionChanging && !state.safe?.active && !this.live.safeChange && (run.mode === 'live'
         ? state.stream.active
         : !state.stream.active && !this.live.streamStarting && state.rehearsal === run.rehearsal);
   }
@@ -81,7 +89,8 @@ export class Rundown {
     if (this.active || this.busy) throw new Error('มีลำดับรายการกำลังทำงานอยู่');
     if (!['live', 'rehearsal'].includes(mode)) throw new Error('เลือกว่าจะรันจริงหรือซ้อม');
     if (!live.state.installed || !live.obs.status.connected || live.state.install.running || live.state.safe.active
-      || live.programChange || live.safeChange || live.autoRehearsal || live.booth.busy) {
+      || live.programChange || live.safeChange || live.autoRehearsal || live.booth.busy || live.booth.current
+      || live.replay?.busy || live.replay?.playing) {
       throw new Error('เชื่อมต่อ OBS ติดตั้งฉาก และออกจาก Safe ก่อนเริ่ม');
     }
     const { steps } = validateRundown(live.store.show.rundown, live.store.show);
@@ -95,6 +104,7 @@ export class Rundown {
         if (outputActive || live.streamStarting) throw new Error('หยุดสตรีมก่อนซ้อมลำดับรายการ');
         if (!live.state.rehearsal) await live.outputAction({ type: 'rehearsalStart' });
       }
+      if (live.state.safe.active || live.safeChange) throw new Error('เปิด Safe ระหว่างเริ่มลำดับรายการ · คืนการควบคุมแล้ว');
       this.run = {
         mode, steps, status: 'running', index: 0, entered: false, deadline: 0,
         rehearsal: live.state.rehearsal, connection: live.obs.config, previousCountdown: live.state.countdown
@@ -173,6 +183,80 @@ export class Rundown {
     void this.tick();
   }
 
+  startPrefetch(run) {
+    const next = run.steps[run.index + 1];
+    if (next?.type !== 'clip' || !this.live.booth.prepareScript) return;
+    const guard = () => {
+      if (!this.valid(run)) throw new Error('คืนการควบคุมให้คนคุมแล้ว');
+    };
+    const prefetch = { index: run.index + 1 };
+    run.prefetch = prefetch;
+    prefetch.done = this.live.booth.prepareScript(next, guard).then(
+      prepared => { prefetch.prepared = prepared; },
+      error => { prefetch.error = error; }
+    );
+  }
+
+  /** Replace the upcoming steps (strictly after the active step) while running, without disturbing what is on air. */
+  async updateQueue(upcoming, expectedIndex) {
+    const run = this.run;
+    if (!this.active) throw new Error('ลำดับรายการไม่ได้กำลังรันอยู่');
+    if (this.busy) throw new Error('รอให้ OBS เปลี่ยนขั้นให้เสร็จก่อน');
+    if (run.finishing) throw new Error('กำลังจบคลิปสุดท้ายของลำดับรายการ');
+    if (!this.valid(run)) {
+      this.stop('สถานะ OBS หรือสตรีมเปลี่ยน');
+      throw new Error('สถานะ OBS หรือสตรีมเปลี่ยน · คืนการควบคุมแล้ว');
+    }
+    if (expectedIndex != null && expectedIndex !== run.index) {
+      throw Object.assign(new Error('ขั้นปัจจุบันเปลี่ยนไปแล้ว · ตรวจคิวถัดไปอีกครั้งแล้วกดอัปเดต'), { statusCode: 409 });
+    }
+    if (!Array.isArray(upcoming)) throw new Error('คิวถัดไปไม่ถูกต้อง');
+    const { live } = this;
+    const frozen = run.steps.slice(0, run.index + 1);
+    const nextPlan = validateRundown(
+      { test: live.store.show.rundown?.test === true, steps: [...frozen, ...upcoming] },
+      live.store.show
+    );
+    if (!live.state.waitingInstalled && upcoming.some(({ scene }) => scene === 'waiting')) {
+      throw new Error('ติดตั้งฉาก Waiting ก่อนใช้ในลำดับรายการ');
+    }
+    const oldNext = run.steps[run.index + 1];
+    const newNext = nextPlan.steps[run.index + 1];
+    const nextChanged = !sameStep(oldNext, newNext);
+    const previous = live.store.show.rundown;
+    live.store.show.rundown = nextPlan;
+    try {
+      live.showSaved?.();
+    } catch (error) {
+      live.store.show.rundown = previous;
+      throw error;
+    }
+    run.steps = nextPlan.steps;
+    if (!nextChanged) {
+      this.changed();
+      return;
+    }
+    this.busy = true;
+    try {
+      const oldPrefetch = run.prefetch;
+      if (oldPrefetch) {
+        run.prefetch = null;
+        live.booth.cancelPending();
+        await oldPrefetch.done?.catch(() => {});
+        const deck = oldPrefetch.prepared?.deck;
+        if (deck && live.booth.current?.deck !== deck && !live.booth.busy && live.booth.stopDeck) {
+          await live.booth.stopDeck(deck);
+        }
+      }
+      if (this.valid(run) && run.entered && run.clip && live.booth.current === run.clip) {
+        this.startPrefetch(run);
+      }
+    } finally {
+      this.busy = false;
+      this.changed();
+    }
+  }
+
   /** A rundown that ends on a clip would leave its last frame on air with the mics muted: go back like a played clip does. */
   async finishClip(run) {
     run.finishing = true;
@@ -227,15 +311,7 @@ export class Rundown {
       run.remainingMs = run.endMs > 0 ? Math.max(0, run.endMs - run.cursor) : null;
       run.movedAt = Date.now();
       run.kicked = false;
-      const next = run.steps[run.index + 1];
-      if (next?.type === 'clip' && live.booth.prepareScript) {
-        const prefetch = { index: run.index + 1 };
-        run.prefetch = prefetch;
-        prefetch.done = live.booth.prepareScript(next, guard).then(
-          prepared => { prefetch.prepared = prepared; },
-          error => { prefetch.error = error; }
-        );
-      }
+      this.startPrefetch(run);
     }
     run.entered = true;
   }

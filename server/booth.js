@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
-import { BOOTH_DECKS, BOOTH_SCREEN, sceneById } from './scenes.js';
+import { BOOTH_DECKS, BOOTH_SCREEN, REPLAY_SCENE, sceneById } from './scenes.js';
 import { WAITING_DIR } from './store.js';
 import { FILE } from './waiting-clip.js';
 import { isLocalHost } from './net.js';
@@ -21,6 +21,7 @@ export class BoothPlayback {
     this.live = live;
     this.current = null;
     this.job = null;
+    this.returning = null;
     this.cleanup = null;
     this.target = null;
     this.ticket = 0;
@@ -28,7 +29,7 @@ export class BoothPlayback {
     this.error = '';
   }
 
-  get busy() { return !!(this.job || this.cleanup); }
+  get busy() { return !!(this.job || this.returning || this.cleanup); }
 
   snapshot() {
     const active = this.current;
@@ -231,7 +232,7 @@ export class BoothPlayback {
       guard();
       return { from, deck, file: clip.file, timing, ticket };
     } catch (error) {
-      if (ticket === this.ticket) await this.stopDeck(deck);
+      if (this.current?.deck !== deck && !this.busy) await this.stopDeck(deck);
       throw error;
     }
   }
@@ -255,7 +256,9 @@ export class BoothPlayback {
 
   async play(mode, queue, old, ticket, advance, guard, range) {
     const from = await this.program();
-    const fallback = old?.returnScene ?? (BOOTH_DECKS.some(({ obs }) => obs === from) ? sceneById('main').obs : from);
+    const fallback = old?.returnScene ?? (BOOTH_DECKS.some(({ obs }) => obs === from)
+      ? sceneById('main').obs
+      : from === REPLAY_SCENE.obs ? (this.live.replay?.playing?.returnScene || sceneById('main').obs) : from);
     const deck = BOOTH_DECKS.find(({ obs }) => obs !== from);
     let lastError;
     for (const clip of queue) {
@@ -294,8 +297,10 @@ export class BoothPlayback {
           const position = play && timing.seekable ? async () => {
             next.cursor = await this.positionScript(deck, range.startMs || 0, ticket, true);
           } : null;
-          await this.cut(deck.obs, !old, guard, fadeMs, play, position);
+          await this.cut(deck.obs, !old, () => { guard?.(); this.check(ticket); }, fadeMs, play, position);
           if (!play) {
+            this.check(ticket);
+            next.movedAt = Date.now();
             this.current = next;
             await this.call('SetInputMute', { inputName: deck.input, inputMuted: false });
           }
@@ -325,20 +330,28 @@ export class BoothPlayback {
   }
 
   async returnFrom(active) {
-    await this.live.changeProgram(async () => {
-      if (await this.program() !== active.deck.obs) return;
-      this.target = active.returnScene;
-      try {
-        await this.cut(active.returnScene, true);
-      } catch (error) {
-        if (active.returnScene === sceneById('main').obs) throw error;
-        this.target = sceneById('main').obs;
-        await this.cut(this.target);
-      } finally {
-        this.target = null;
-      }
+    const work = (async () => {
+      await this.live.changeProgram(async () => {
+        if (await this.program() !== active.deck.obs) return;
+        this.target = active.returnScene;
+        try {
+          await this.cut(active.returnScene, true);
+        } catch (error) {
+          if (active.returnScene === sceneById('main').obs) throw error;
+          this.target = sceneById('main').obs;
+          await this.cut(this.target);
+        } finally {
+          this.target = null;
+        }
+      });
+      await this.leave(active);
+    })().finally(() => {
+      if (this.returning === work) this.returning = null;
+      this.changed();
     });
-    await this.leave(active);
+    this.returning = work;
+    this.changed();
+    return work;
   }
 
   async returnToInterview() {

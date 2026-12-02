@@ -202,3 +202,107 @@ test('skip jumps to the next step while running or paused', async () => {
   assert.equal(run.snapshot().status, 'running');
   assert.deepEqual(operations, ['waiting', 'a', 'PAUSE', 'b']);
 });
+
+test('live queue update inserts upcoming steps while on air without disturbing the active step', async () => {
+  const { run, live, operations } = fixture();
+  live.store.show.waitingClips.push({ file: 'c' });
+  live.state.stream.active = true;
+  let saves = 0;
+  live.showSaved = () => { saves++; };
+  await run.start('live');
+  await settle();
+  assert.equal(run.snapshot().index, 0);
+  assert.deepEqual(operations, ['waiting']);
+
+  // Insert clip 'c' and scene 'main' right after current 'waiting' step.
+  await run.updateQueue([clip('c'), scene('main', 30), clip('a'), scene('ending', 0)], 0);
+  assert.equal(saves, 1);
+  assert.equal(live.store.show.rundown.steps.length, 5);
+  assert.equal(live.store.show.rundown.steps[1].file, 'c');
+
+  // Current waiting step finishes naturally and runs the newly inserted clip 'c', then 'main'.
+  run.run.deadline = Date.now() - 1;
+  await run.tick();
+  await run.tick();
+  assert.equal(live.booth.current.clip.file, 'c');
+  live.booth.media = { mediaState: 'OBS_MEDIA_STATE_ENDED', mediaCursor: 9900, mediaDuration: 10000 };
+  await run.tick();
+  await run.tick();
+  assert.deepEqual(operations, ['waiting', 'c', 'main']);
+});
+
+test('live queue update cancels stale prefetch, stops standby deck, and re-prefetches a newly inserted next clip', async () => {
+  const { run, live, operations } = fixture();
+  live.store.show.waitingClips.push({ file: 'c' });
+  live.store.show.rundown.steps = [clip('a'), clip('b'), scene('ending', 0)];
+  let cancels = 0;
+  const stoppedDecks = [];
+  const prefetched = [];
+  live.booth.cancelPending = () => { cancels++; };
+  live.booth.stopDeck = async (deck) => { stoppedDecks.push(deck.input); };
+  live.booth.prepareScript = async (step) => {
+    prefetched.push(step.file);
+    return { file: step.file, deck: { input: 'standby-' + step.file } };
+  };
+  await run.start('rehearsal');
+  await settle();
+  await run.run.prefetch.done;
+  assert.deepEqual(prefetched, ['b']);
+
+  // Editing step 2 (not the immediate next step) keeps existing prefetch intact.
+  await run.updateQueue([clip('b'), scene('brb', 45), scene('ending', 0)], 0);
+  assert.equal(cancels, 0);
+  assert.deepEqual(stoppedDecks, []);
+  assert.deepEqual(prefetched, ['b']);
+
+  // Inserting clip 'c' right after current clip 'a' invalidates old prefetch 'b' and prefetches 'c'.
+  await run.updateQueue([clip('c'), clip('b'), scene('ending', 0)], 0);
+  await run.run.prefetch.done;
+  assert.equal(cancels, 1);
+  assert.deepEqual(stoppedDecks, ['standby-b']);
+  assert.deepEqual(prefetched, ['b', 'c']);
+  assert.equal(run.run.prefetch.prepared.file, 'c');
+
+  // Removing all upcoming steps cancels prefetch 'c' and lets clip 'a' finish as the last step.
+  live.booth.returnFrom = async () => { live.booth.current = null; operations.push('return'); };
+  await run.updateQueue([], 0);
+  assert.equal(cancels, 2);
+  assert.deepEqual(stoppedDecks, ['standby-b', 'standby-c']);
+  assert.equal(run.run.prefetch, null);
+  live.booth.media = { mediaState: 'OBS_MEDIA_STATE_ENDED', mediaCursor: 9900, mediaDuration: 10000 };
+  await run.tick();
+  assert.equal(run.snapshot().status, 'complete');
+  assert.deepEqual(operations, ['a', 'return']);
+});
+
+test('live queue update rejects stale expectedIndex, missing waiting scene, and invalid steps without mutating state', async () => {
+  const { run, live } = fixture();
+  live.state.waitingInstalled = false;
+  live.store.show.rundown.steps = [scene('main', 60), clip('a')];
+  await run.start('rehearsal');
+  await settle();
+
+  await assert.rejects(run.updateQueue([clip('b')], 1), (err) => err.statusCode === 409 && /ขั้นปัจจุบันเปลี่ยนไปแล้ว/.test(err.message));
+  await assert.rejects(run.updateQueue([scene('waiting', 30)], 0), /ติดตั้งฉาก Waiting/);
+  await assert.rejects(run.updateQueue([clip('missing')], 0), /ขั้นที่ 2/);
+  assert.deepEqual(run.run.steps, [scene('main', 60), clip('a')]);
+  assert.deepEqual(live.store.show.rundown.steps, [scene('main', 60), clip('a')]);
+});
+
+test('live queue update can append steps after the current final step before it finishes', async () => {
+  const { run, live, operations } = fixture();
+  live.store.show.rundown.steps = [scene('main', 60)];
+  await run.start('rehearsal');
+  await settle();
+
+  await run.updateQueue([clip('a'), scene('ending', 0)], 0);
+  run.run.deadline = Date.now() - 1;
+  await run.tick();
+  await run.tick();
+  assert.equal(live.booth.current.clip.file, 'a');
+  live.booth.media = { mediaState: 'OBS_MEDIA_STATE_ENDED', mediaCursor: 9900, mediaDuration: 10000 };
+  await run.tick();
+  await run.tick();
+  assert.equal(run.snapshot().status, 'complete');
+  assert.deepEqual(operations, ['main', 'a', 'ending']);
+});

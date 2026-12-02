@@ -1,4 +1,4 @@
-# Handoff — Iconnex Live (สถานะ ณ 2026-11-24)
+# Handoff — Iconnex Live (สถานะ ณ 2026-12-02)
 
 เอกสารส่งต่องานสำหรับ session ถัดไป อ่านไฟล์นี้ก่อน แล้วค่อยอ่าน [docs/SPEC.md](docs/SPEC.md), [GLOSSARY.md](GLOSSARY.md), [docs/adr/](docs/adr/) และ [README.md](README.md)
 
@@ -27,13 +27,13 @@
 | อัปโหลดโลโก้ Partner | ✅ |
 | แท็บ ข้อมูลไลฟ์ (Show Info) | ✅ |
 | หน้าคู่มือ `/guide/` | ✅ |
-| `.exe` พกพา (`build.bat` → `dist/IconnexLive-0.6.0-windows.zip`, 40 MB) | ✅ 0.6.0 (Brand Kit, ไอคอน Iconnex บน .exe; build ด้วย Node 26.14) · 0.5.0 (จอ Program สตรีม MJPEG + จอใหญ่สลับฉาก, responsive มือถือ/iPad/PC, การ์ดลูกค้าไม่ทับ QR) รันจากโฟลเดอร์ใหม่ได้ ไม่ต้องมี Node |
+| `.exe` พกพา + ชุด FD Expo (`build.bat` → `dist/FD-Expo-2026-IconnexLive-0.8.0-bundle.zip`, 42 MB) | ✅ build รุ่น `0.8.0` + tag `v0.8.0` แล้ว (มี `IconnexLive.exe`, `start.cmd`, `stop.cmd`, `FD-Expo-2026-show.iconnex.zip`, `README-TH.txt`) |
 | เริ่มสตรีมจริง / อัดวิดีโอ | ⚠️ ยังไม่ได้ทดสอบ (ไม่กดเพราะจะออกอากาศจริง) |
 | ปุ่ม Safe, มิเตอร์เสียง, ปิดเสียงไมค์ | ⚠️ ยังไม่ได้ทดสอบกับไมค์จริง |
 | Studio Mode (Preview → TAKE) | ⚠️ ยังไม่ได้ทดสอบใน OBS |
 | รันบนเครื่องอื่นจริง / Mac | ⚠️ ยังไม่ได้ทดสอบ |
 
-`data/show.json` ตอนนี้มี **ข้อมูลตัวอย่าง** (ชื่อคน/บริษัทสมมติ) ที่ผู้ใช้ขอไว้ดูหน้าตา Partner 4 รายใช้โลโก้ตัวอย่าง SVG ที่ทำขึ้นเอง (ต้นฉบับใน `data/mock-logos/`, เป็นบริษัทสมมติ ไม่ใช่แบรนด์จริง); รูปที่ผู้ใช้เคยอัปโหลดสำรองไว้ใน `data/partners-backup/`
+`data/show.json` ตอนนี้เป็นข้อมูลงาน **FD Expo 2026** (3–6 ธ.ค. 2569 ไบเทค บางนา, โลโก้ `data/partners/event-1796187304428-2ac6852d.png`, ผู้พูด 3 คน) ส่วนโลโก้ตัวอย่าง SVG อยู่ใน `data/mock-logos/` และรูปสำรองเก่าอยู่ใน `data/partners-backup/`
 
 ## โครงสร้างโค้ด (สั้นๆ)
 
@@ -138,16 +138,27 @@
 - **OBS 33: Media Source ไม่เดิน cursor ตอนฉากยังไม่ขึ้นจอ** และบางครั้งค้างที่เฟรมแรกหลังตัดภาพ (สถานะ PLAYING แต่ cursor ไม่ขยับ) → `BoothPlayback.poll()` สั่ง RESTART 1 ครั้งถ้าค้างตอนต้นคลิป (<1 วิ) และข้ามคลิปถ้าค้างเกิน 2.5 วิ (`คลิปค้างใน OBS`) · ห้ามรอให้ cursor เดินก่อนตัดภาพ (จะไม่มีวันเดิน)
 - ทดสอบใน OBS 33.0.3 จริงผ่าน Panel ขนาดมือถือ: คลิปแทรก → กลับเอง, วนคลิป 1/2 → 2/2, กลับสัมภาษณ์ทันที · ยังไม่ทดสอบขนาด iPad
 
+## รอบ v0.7.0–0.8.0 (2026-11-30 ถึง 2026-12-02)
+
+- **v0.7.0–0.7.4** (tag `v0.7.4` ที่ commit `009fe3a`):
+  - ซ้อมออกงาน (`server/rehearsal.js`), วางลำดับรายการ (`server/rundown.js`), เพลงประจำฉาก + เพลงต่อเนื่องข้ามฉาก (`server/scene-music.js`), จอบูธแยกไม่ปนเสียงเข้าไลฟ์ (`IX · Booth Screen`), แสดงคอมเมนต์ขึ้นจอ, Preset รายการ 1–5, แก้ชื่อผู้พูดสดหน้า Live, เช็กลิสต์ก่อนออกอากาศใน `/guide/`, แก้ปุ่มกดค้างบน iPhone และกัน iOS zoom
+  - `data/show.json` และ `public/templates/show.json` เป็นข้อมูลงาน **FD Expo 2026** (3–6 ธ.ค. 2569 ไบเทค บางนา)
+- **v0.8.0** (tag `v0.8.0`, build เป็น `dist/IconnexLive/` และ `dist/FD-Expo-2026-IconnexLive-0.8.0-bundle.zip` 42.08 MB):
+  - **ZIP64 Show Package** (`server/show-package.js`): รองรับไฟล์ Show Package เกิน 4 GB ทั้ง export/import อัตโนมัติ (เพดานความปลอดภัย 64 GB) · เทสต์ใน `tests/show-package.test.js` + ตรวจกับ `.NET ZipFile`
+  - **กล้องวงกลม Presentation เต็มจอสำหรับ OBS คนละเครื่อง** (`server/installer.js`, `public/overlay/circle-mask.html`): เมื่อ OBS ไม่ใช่เครื่องเดียวกัน ใช้ Browser Source matte (`IX Circle Mask Matte`) + `color_key_filter_v2` แทนไฟล์ PNG บนดิสก์ ส่วนเครื่องเดียวกันยังใช้ `mask_filter_v2` ตามเดิม · เทสต์ใน `tests/devices.test.js`
+  - **ดึงคอมเมนต์สด YouTube / Facebook** (`server/live-chat.js`, แท็บ `คอมเมนต์` ใน Panel): รองรับ YouTube ไลฟ์สาธารณะ (InnerTube) / Data API v3 และ Facebook Graph API (เก็บ key/token ไว้ใน `station.json` ไม่ส่งออกใน Show Package) กดขึ้นจอได้ในแตะเดียว พร้อมป้ายแพลตฟอร์มบน Overlay · เทสต์ใน `tests/live-chat.test.js`
+  - **Replay (OBS Replay Buffer)** (`server/replay.js`, ฉาก `IX · Replay`, แท็บ `Replay` ใน Panel): เปิด/ปิด Buffer, กดบันทึก, เลือกความเร็ว 1× / 0.5× และเสียงคลิป เล่นผ่าน Logo Wipe แล้วกลับฉากเดิมเองเมื่อจบ (ต้องเปิด Replay Buffer ใน OBS → Settings → Output) · เทสต์ใน `tests/replay.test.js`
+  - **แนวตั้ง 9:16 (TikTok / Reels)** (`server/scenes.js`, `server/installer.js`, `public/overlay/`, `public/panel/`): สลับ 16:9 (`1920×1080`) ↔ 9:16 (`1080×1920`) ในแท็บ `ตั้งค่า` (บล็อกระหว่างไลฟ์/อัด) ปรับขนาดจอ OBS, พิกัด Talk 1–4 / Presentation, Overlay ทุกฉาก และจอ Monitor ใน Panel · เทสต์ใน `tests/vertical-format.test.js`
+  - **แทรก / แก้คิวลำดับรายการระหว่างกำลังรัน** (`server/rundown.js` `updateQueue`, action `rundownUpdateQueue`, `public/panel/panel.js` & `panel.css`): ปลดล็อกขั้นที่ยังไม่ถึง (`i > run.index`) ให้แทรกฉาก/คลิปถัดไปหรือท้ายคิว, แก้เวลา, `เลือกช่วง`, สลับลำดับ, ลบ, และอัปโหลดคลิปใหม่ (หรือลากวาง) ได้ระหว่างไลฟ์โดยไม่ขัดจังหวะขั้นที่กำลังออกอากาศ พร้อมยกเลิก/รี-prefetch เด็คสำรองอัตโนมัติ, ตรวจ `expectedIndex` (`409`), และกันลบไฟล์คลิปที่ยังอยู่ในคิว (`409`) · เทสต์ใน `tests/rundown.test.js`
+  - **เปิด/ปิดโปรแกรมแบบ CMD** (`start.cmd`, `stop.cmd` ทั้งในโฟลเดอร์โปรเจกต์และในชุด Portable + `data/.runtime.json` เก็บ `pid`/`port` ใน `server/index.js`): เปิดหน้าต่างแยกและปิดอย่างปลอดภัยผ่าน `/api/shutdown` (รองรับ `--force`, ปิดได้แม้พอร์ตขยับเป็น 7778+)
+  - **Whole-App Audit**: ตรวจทั้งแอปและแก้ครบ 18 จุดหลัก + 6 จุดย่อย (กัน XSS/validate สีและ id, เคลียร์โฟกัส iOS Safari, SSE reconnect backoff, ตัด MJPEG ตอนรีเซ็ต token, แก้ race ใน Booth/Rundown/Rehearsal/Safe/Devices/SceneAudio) · เพิ่ม regression tests ใน `tests/audit-regressions.test.js`
+  - **ปรับ UX มือถือ (ปุ่มเริ่มซ้อม + จอดูไลฟ์) และกันเสียงจอบูธหลุดสองชั้น**: จัดแถวปุ่ม `ดูจอไลฟ์` / `เริ่มซ้อมออกงาน` ให้เต็มแถว `44px`, เพิ่มป้าย `ปิดจอ` + ชื่อฉากบนหน้าจอดูไลฟ์เต็มจอ, แก้การ์ดซ้อมบนมือถือไม่บีบข้อความ + ตัดปุ่มอัดวิดีโอซ้ำ + ปิดช่องลอดใต้แถบล่าง; ฝั่งจอบูธแยกบังคับ `reroute_audio: true`, รัน `boothScreenAudio()` ทุกครั้งที่ต่อ OBS / กดเล่นวน และปิดเสียงที่ `<video muted>` ควบคู่กับ OBS tracks 1–6 = `false`
+  - **การทดสอบที่ผ่านแล้ว**: `npm.cmd test` ผ่าน **104 / 104 เทส**, E2E บนตัว build `IconnexLive.exe` 0.8.0 + `stop.cmd` กับ Mock OBS WebSocket v5 ผ่านทุกเคส, ทดสอบ UI ลำดับรายการสด + ปุ่มเริ่มซ้อม/จอดูไลฟ์บนมือถือ (`390×844`) และเดสก์ท็อป (`1280×800`) ใน Chromium จริง 0 console/page error, 0 overflow
+
 ## งานที่เหลือ (เรียงตามความสำคัญ)
 
-1. ทดสอบกับอุปกรณ์จริง: Safe mode, mute, มิเตอร์เสียง, Studio Mode/TAKE, อัดวิดีโอ (และสตรีมจริงเมื่อผู้ใช้พร้อม)
-2. ทดสอบบนเครื่องอื่นจริง + สแกน QR จากมือถือ (Firewall)
-3. ✅ Export/Import Show Package (ดูหัวข้อรอบ 2026-11-26 ด้านบน) — ยังไม่ได้ลองนำเข้าบนเครื่องอื่นจริง
-4. ✅ Presentation สไลด์เต็มจอ + กล้องวงกลม — ทดสอบใน OBS จริงแล้ว (ยังไม่ได้ลองกับกล้องจริง)
-5. เพลงรอค่อยๆ เบาลงตอนออกจาก Starting Soon / BRB
-6. ✅ หน้าแก้ Brand Kit: ชื่อ สี โลโก้ 4 ช่อง (ไฟล์อยู่ใน `data/partners`, เสิร์ฟแทนที่ URL `/brand/<slot>.png` เดิม แล้วสั่ง OBS โหลดกราฟิกใหม่)
-7. ✅ ไอคอน `.exe` + ชื่อโปรแกรมใน Properties (`scripts/brand-exe.mjs`) · ยังเหลือ code signing และ build สำหรับ Mac · build ต้องใช้ Node ที่มี `--build-sea` (Node 24.20 ที่ติดตั้งบนเครื่องนี้ตอนนี้ใช้ไม่ได้)
-8. ✅ คู่มือมีหน้าอุปกรณ์ สลับกล้อง สนทนา Mixer แล้ว (ยังไม่มีรูป mockup ของหน้าอุปกรณ์)
+1. ทดสอบหน้างานกับอุปกรณ์จริงและ OBS จริง: Safe mode, mute, มิเตอร์เสียง, Studio Mode/TAKE, อัดวิดีโอ/สตรีมจริง, โหมดแนวตั้ง 9:16, Replay Buffer, แชตสด YT/FB, กล้องวงกลม OBS คนละเครื่อง, แตก `dist/FD-Expo-2026-IconnexLive-0.8.0-bundle.zip` บนเครื่องอื่น + สแกน QR จากมือถือ (เช็ก Firewall / Wi‑Fi Client Isolation)
+2. Code signing สำหรับ `.exe` และ build สำหรับ macOS (ต้องสั่งบน Mac)
 
 ## ลิงก์
 

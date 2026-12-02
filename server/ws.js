@@ -73,6 +73,7 @@ export function acceptWebSocket(req, socket, first = Buffer.alloc(0)) {
   let notified = false;
   const done = () => {
     conn.open = false;
+    buf = Buffer.alloc(0);
     if (notified) return;
     notified = true;
     conn.onclose?.();

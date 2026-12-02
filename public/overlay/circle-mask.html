@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>IX Circle Mask Matte</title>
+<style>
+  html, body { margin: 0; padding: 0; overflow: hidden; background: transparent; }
+  svg { display: block; }
+</style>
+</head>
+<body>
+<script>
+  const qs = new URLSearchParams(location.search);
+  const num = (key, fallback, min = 0) => {
+    if (!qs.has(key)) return fallback;
+    const v = Number(qs.get(key));
+    return Number.isFinite(v) && v >= min ? v : fallback;
+  };
+  const w = num('w', 1920, 1);
+  const h = num('h', 1080, 1);
+  const x = num('x', 1560, 0);
+  const y = num('y', 596, 0);
+  const d = num('d', 320, 2);
+  const r = d / 2;
+  const cx = x + r;
+  const cy = y + r;
+  document.documentElement.style.width = document.body.style.width = w + 'px';
+  document.documentElement.style.height = document.body.style.height = h + 'px';
+  // Solid magenta outside the circle, transparent inside. OBS color_key_filter_v2 keys out #ff00ff.
+  const path = `M0 0 H${w} V${h} H0 Z M${cx - r} ${cy} a${r} ${r} 0 1 0 ${d} 0 a${r} ${r} 0 1 0 ${-d} 0 Z`;
+  document.body.innerHTML = `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" xmlns="http://www.w3.org/2000/svg"><path d="${path}" fill="#ff00ff" fill-rule="evenodd" shape-rendering="crispEdges"/></svg>`;
+</script>
+</body>
+</html>

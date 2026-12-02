@@ -4,7 +4,7 @@ import zlib from 'node:zlib';
 import { migrateStation, migrateShow, resolveLayout, newDevice, MANAGED_INPUT, speakingNow, SPEAK_HOLD, SPEAK_DB } from '../server/devices.js';
 import { pngHasPicture } from '../server/png.js';
 import { CANVAS, PRESENTATION, PRES_CAM_SCENE, PRES_FULL, inner, sceneById, talkFrames } from '../server/scenes.js';
-import { Installer } from '../server/installer.js';
+import { CIRCLE_MASK, CIRCLE_MASK_MATTE, Installer } from '../server/installer.js';
 import { Live } from '../server/live.js';
 
 test('v1 station and show migrate to lists without renaming anything in OBS', () => {
@@ -392,4 +392,57 @@ test('speakingNow: linked, unmuted mic above the gate speaks, and holds through 
   // Past the hold: nobody.
   assert.deepEqual(speakingNow(mics, { 'IX Mic a': [-60] }, new Set(), heard, 1000 + SPEAK_HOLD + 1), []);
   assert.deepEqual(speakingNow(mics, { 'IX Mic a': [SPEAK_DB] }, new Set(), {}, 0), [], 'at the gate is not speaking');
+});
+
+test('remote OBS uses a browser matte + color key filter for Presentation full-screen circle mask', async () => {
+  const calls = [];
+  let filters = [{ filterName: CIRCLE_MASK, filterKind: 'mask_filter_v2', filterEnabled: false }];
+  const presItems = [{ sourceName: PRES_CAM_SCENE, sceneItemId: 2, sceneItemEnabled: true }];
+  const camItems = [{ sourceName: 'IX Camera a', sceneItemId: 1, sceneItemEnabled: true }];
+  const inputs = new Map();
+  const obs = {
+    async call(type, args = {}) {
+      calls.push([type, args]);
+      if (type === 'GetSceneList') return { scenes: [{ sceneName: PRES_CAM_SCENE }] };
+      if (type === 'GetSceneItemList') return { sceneItems: args.sceneName === PRES_CAM_SCENE ? camItems : presItems };
+      if (type === 'GetSceneItemTransform') return { sceneItemTransform: { positionX: 0, positionY: 0, boundsWidth: 1920, boundsHeight: 1080, rotation: 0, alignment: 5, boundsAlignment: 0, boundsType: 'OBS_BOUNDS_SCALE_INNER', cropLeft: 0, cropRight: 0, cropTop: 0, cropBottom: 0, sourceWidth: 1920, sourceHeight: 1080 } };
+      if (type === 'GetSourceFilterList') return { filters };
+      if (type === 'RemoveSourceFilter') { filters = filters.filter((f) => f.filterName !== args.filterName); return {}; }
+      if (type === 'CreateSourceFilter') { filters.push({ filterName: args.filterName, filterKind: args.filterKind, filterEnabled: true }); return {}; }
+      if (type === 'SetSourceFilterEnabled') { const f = filters.find((x) => x.filterName === args.filterName); if (f) f.filterEnabled = args.filterEnabled; return {}; }
+      if (type === 'GetInputKindList') return { inputKinds: ['browser_source'] };
+      if (type === 'GetInputList') return { inputs: [...inputs.entries()].map(([inputName, inputKind]) => ({ inputName, inputKind })) };
+      if (type === 'CreateInput') {
+        inputs.set(args.inputName, args.inputKind);
+        camItems.push({ sourceName: args.inputName, sceneItemId: 9, sceneItemEnabled: true });
+        return { sceneItemId: 9 };
+      }
+      if (type === 'SetSceneItemEnabled') {
+        const list = args.sceneName === PRES_CAM_SCENE ? camItems : presItems;
+        const it = list.find((x) => x.sceneItemId === args.sceneItemId);
+        if (it) it.sceneItemEnabled = args.sceneItemEnabled;
+        return {};
+      }
+      return {};
+    }
+  };
+  const installer = new Installer(obs, () => false, {
+    isRemote: () => true,
+    maskUrl: () => 'http://192.168.1.10:7777/overlay/circle-mask.html?k=test'
+  });
+  await installer.ensurePresCamScene([{ obs: 'IX Camera a' }]);
+  assert.equal(filters.length, 1);
+  assert.equal(filters[0].filterKind, 'color_key_filter_v2');
+  assert.equal(filters[0].filterEnabled, false);
+  const matte = camItems.find((x) => x.sourceName === CIRCLE_MASK_MATTE);
+  assert.ok(matte);
+  assert.equal(matte.sceneItemEnabled, false);
+
+  await installer.applyPresLayout({ pres: 'full', camera: { obs: 'IX Camera a' }, screen: null }, { cameras: [{ obs: 'IX Camera a' }], screens: [] });
+  assert.equal(matte.sceneItemEnabled, true);
+  assert.equal(filters[0].filterEnabled, true);
+
+  await installer.applyPresLayout({ pres: 'split', camera: { obs: 'IX Camera a' }, screen: null }, { cameras: [{ obs: 'IX Camera a' }], screens: [] });
+  assert.equal(filters[0].filterEnabled, false);
+  assert.equal(matte.sceneItemEnabled, false);
 });

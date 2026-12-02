@@ -41,3 +41,6 @@
   50% { transform: none; opacity: 1; }
   100% { transform: none; opacity: 1; }
 }
+html[data-format="9:16"] .ix-wipe .w2 .mascot { width: 42%; }
+html[data-format="9:16"] .ix-wipe .w2 .word { width: 44%; }
+html[data-format="9:16"] .ix-wipe .w2 .sponsor { width: 38%; }
