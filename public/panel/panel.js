@@ -1772,7 +1772,15 @@
         break;
       }
       case 'scene': act('scene', { id: v }); break;
-      case 'monBig': body.classList.toggle('mon-big'); syncProgramStream(); break;
+      case 'monBig': {
+        const big = body.classList.toggle('mon-big');
+        // The corner button opens and closes ("ดูจอ" only opens): say which it does now.
+        const corner = document.querySelector('.mon-big-btn');
+        corner?.setAttribute('aria-label', big ? 'ย่อจอ' : 'ขยายจอ');
+        if (corner) corner.title = big ? 'ย่อจอ (Esc)' : 'ขยายจอ';
+        syncProgramStream();
+        break;
+      }
       case 'setupToggle': localStorage.setItem('ix-setup-open', body.classList.toggle('setup-open') ? '1' : '0'); break;
       case 'take': takePreview(); break;
       case 'studio': act('studio', { on: !S.live.studio }); break;
@@ -2210,7 +2218,7 @@
 
   // Number keys select scenes, T = TAKE (computer or iPad with keyboard).
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && body.classList.contains('mon-big')) { body.classList.remove('mon-big'); return; }
+    if (e.key === 'Escape' && body.classList.contains('mon-big')) { document.querySelector('.mon-big-btn')?.click(); return; }
     if (!S || !ready() || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
     if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName)) return;
     if (ui.tab !== 'live' || ui.ptab !== 'scene' || ui.booth) return;

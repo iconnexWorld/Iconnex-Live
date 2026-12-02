@@ -2,14 +2,15 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Installer } from '../server/installer.js';
 import { Live } from '../server/live.js';
-import { COLLECTION, PRES_CAM_SCENE, SCENES, SRC, sceneById } from '../server/scenes.js';
+import { BOOTH_SCREEN, COLLECTION, PRES_CAM_SCENE, SCENES, SRC, sceneById } from '../server/scenes.js';
 
 test('custom OBS scenes sync by UUID, accept existing sources, and switch via Preview or Program', async () => {
   const main = sceneById('main').obs;
   const source = 'กล้องด้านข้าง';
   const name = 'สัมภาษณ์ & Q/A';
   const id = 'obs:custom-1';
-  const scenes = [...SCENES.map(({ obs }) => ({ sceneName: obs })), { sceneName: PRES_CAM_SCENE }];
+  // The booth screen scene (venue projector only) must not show up as a scene button.
+  const scenes = [...SCENES.map(({ obs }) => ({ sceneName: obs })), { sceneName: PRES_CAM_SCENE }, { sceneName: BOOTH_SCREEN.obs }];
   const items = [];
   const transitions = [];
   let collection = COLLECTION;

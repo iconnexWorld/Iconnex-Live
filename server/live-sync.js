@@ -1,6 +1,6 @@
 // OBS → state: reads scenes, outputs and audio from OBS and mirrors OBS events
 // into Live.state. Base class of Live (live.js); methods use Live's fields.
-import { BOOTH_DECKS, BOOTH_OVERLAY, COLLECTION, FULL_FRAME, PRESENTATION, PRES_CAM_SCENE, PRES_FULL, SCENES, SRC, MUSIC_SLOTS, MUSIC_SCENE_IDS, inner, sceneById, sceneByObsName, talkFrames } from './scenes.js';
+import { BOOTH_DECKS, BOOTH_OVERLAY, BOOTH_SCREEN, COLLECTION, FULL_FRAME, PRESENTATION, PRES_CAM_SCENE, PRES_FULL, SCENES, SRC, MUSIC_SLOTS, MUSIC_SCENE_IDS, inner, sceneById, sceneByObsName, talkFrames } from './scenes.js';
 import { CIRCLE_MASK, DEVICE_PROP, FX, frameMatches } from './installer.js';
 import { MANAGED_INPUT, speakingNow } from './devices.js';
 import { pngHasPicture } from './png.js';
@@ -31,7 +31,8 @@ export class LiveSync {
     const names = new Set(scenes.map((s) => s.sceneName));
     const installed = currentSceneCollectionName === COLLECTION && SCENES.every((s) => s.id === 'waiting' || names.has(s.obs));
     const customScenes = currentSceneCollectionName === COLLECTION
-      ? scenes.filter(({ sceneName }) => sceneName !== PRES_CAM_SCENE && !sceneByObsName(sceneName) && !BOOTH_DECKS.some((deck) => deck.obs === sceneName))
+      // The booth screen scene feeds the venue projector only: never offer it as a Program scene.
+      ? scenes.filter(({ sceneName }) => sceneName !== PRES_CAM_SCENE && sceneName !== BOOTH_SCREEN.obs && !sceneByObsName(sceneName) && !BOOTH_DECKS.some((deck) => deck.obs === sceneName))
         .sort((a, b) => a.sceneIndex - b.sceneIndex)
         .map(({ sceneName, sceneUuid }) => ({ id: customSceneId(sceneName, sceneUuid), obs: sceneName, uuid: sceneUuid }))
       : [];

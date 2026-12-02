@@ -457,7 +457,7 @@ body.mon-big .sec-monitor { position: fixed; inset: 0; z-index: 40; aspect-ratio
 body.mon-big #programImg { position: static; flex: 1; min-height: 0; object-fit: contain; }
 body.mon-big .mon-tag { top: 28px; left: 28px; }
 body.mon-big .mon-name { display: none; }
-body.mon-big .mon-big-btn { top: 24px; right: 24px; }
+body.mon-big .mon-big-btn { top: 24px; right: 24px; width: 48px; height: 48px; } /* the only way out on a phone: big enough to hit */
 body.mon-big .mon-big-btn svg path { d: path("M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"); }
 body.mon-big .mon-scenes { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .mon-scenes button { min-height: 48px; padding: 0 18px; border-radius: 12px; background: var(--raise); color: var(--text); font-size: 15px; font-weight: 600; }
