@@ -67,6 +67,10 @@
   const pairedLogo = (p) => p ? `<span class="booth-sponsor"><img src="/media/partners/${esc(p.logo)}" alt="${esc(p.name)}"></span>` : '';
   // The event's logo sits beside ours (× between) wherever our logo shows.
   const eventLogo = () => S.show.event?.logo || '';
+  // "Live from" card (BRB, Ending) when there are no partners: logo, name, topic, then date and place rows.
+  const eventCard = () => eventLogo() ? { logo: eventLogo(), name: S.show.event.name || '', place: S.show.event.place || '', date: S.show.event.date || '', topic: S.show.info.topic || '' } : null;
+  const eventCardHtml = (ev, cls) => `<div class="${cls}"><img class="${IN(420, 'pop')}" src="/media/partners/${esc(ev.logo)}" alt="">${ev.name ? `<b>${esc(ev.name)}</b>` : ''}${ev.topic ? `<p>${esc(ev.topic)}</p>` : ''}
+    ${ev.date || ev.place ? `<dl class="ev-rows">${ev.date ? `<div><dt>วัน · เวลา</dt><dd>${esc(ev.date)}</dd></div>` : ''}${ev.place ? `<div><dt>สถานที่</dt><dd>${esc(ev.place)}</dd></div>` : ''}</dl>` : ''}</div>`;
   const coLogo = (cls = '') => eventLogo() ? `<span class="co-logo ${cls}"><i aria-hidden="true"></i><img src="/media/partners/${esc(eventLogo())}" alt="${esc(S.show.event?.name || '')}"></span>` : '';
   // Talk boxes and the active camera, resolved by the server (server/devices.js).
   const talkBoxes = () => S.live.layout?.talk || [];
@@ -433,16 +437,18 @@
       partners: overlays.partner ? ordered(pmini()) : [],
       url: overlays.qr ? String(info.promoUrl || '').trim() : '',
       caption: info.promoCaption,
-      socials: brand.socials || {}
+      socials: brand.socials || {},
+      brand: brand.name,
+      event: eventCard()
     };
   }, (d) => {
-    const paragraphs = (title, body) => `<h2>${esc(title)}</h2>${body ? `<p>${esc(body)}</p>` : ''}`;
-    const slides = [{ label: 'รายการวันนี้', html: paragraphs(d.topic, d.detail) }];
-    for (const line of d.custom.split(/\r?\n/)) {
-      const [title, ...detail] = line.split('|');
+    const paragraphs = (title, body, kicker = '') => `${kicker ? `<div class="wait-kicker">${kicker}</div>` : ''}<h2>${esc(title)}</h2>${body ? `<p>${esc(body)}</p>` : ''}`;
+    const slides = [{ label: 'รายการวันนี้', html: paragraphs(d.topic, d.detail, 'TODAY') }];
+    const lines = d.custom.split(/\r?\n/).map((line) => line.split('|')).filter(([title, ...detail]) => title.trim() || detail.join('|').trim());
+    lines.forEach(([title, ...detail], i) => {
       const body = detail.join('|').trim();
-      if (title.trim() || body) slides.push({ label: 'ข้อมูลรายการ', html: paragraphs(title.trim() || body, title.trim() ? body : '') });
-    }
+      slides.push({ label: 'ข้อมูลรายการ', html: paragraphs(title.trim() || body, title.trim() ? body : '', `${pad(i + 1)} / ${pad(lines.length)}`) });
+    });
     if (d.speakers.length) {
       const rows = d.speakers.map(({ name, role }) => `<li><strong>${esc(name)}</strong>${role ? `<span>${esc(role)}</span>` : ''}</li>`).join('');
       slides.push({ label: 'ผู้ร่วมรายการ', html: `<ul class="wait-list">${rows}</ul>` });
@@ -454,12 +460,16 @@
     if (d.url || socials.length) {
       const rows = socials.map(([label, value]) => `<li><strong>${esc(label)}</strong><span>${esc(value)}</span></li>`).join('');
       const qr = d.url ? `<div class="wait-qr"><img src="${esc(qrUrl(d.url))}" alt="Promo QR"><p>${esc(d.caption || 'สแกนเพื่อดูรายละเอียด')}</p></div>` : '';
-      slides.push({ label: 'ติดตามเรา', html: `<div class="wait-contact">${rows ? `<ul class="wait-list socials-list">${rows}</ul>` : ''}${qr}</div>` });
+      const intro = `<div class="wait-kicker">FOLLOW US</div><h3>ติดตาม ${esc(d.brand)}</h3><p class="sub">ไม่พลาดไลฟ์ถัดไป</p>`;
+      slides.push({ label: 'ติดตามเรา', html: `<div class="wait-contact"><div class="socials-col">${intro}${rows ? `<ul class="wait-list socials-list">${rows}</ul>` : ''}</div>${qr}</div>` });
     }
+    const ev = d.event;
+    const foot = ev ? `<div class="wait-foot"><img src="/media/partners/${esc(ev.logo)}" alt=""><div>${ev.name ? `<b>${esc(ev.name)}</b>` : ''}<span>${esc([ev.date, ev.place].filter(Boolean).join(' · '))}</span></div><em>LIVE FROM</em></div>` : '';
     return `<div class="abs wait-deck ${IN(260, 'right')}" data-rotate="${slides.length}" data-heads="${esc(JSON.stringify(slides.map((s) => s.label)))}">
       <div class="wait-deck-head"><b data-head>${slides[0].label}</b>${slides.length > 1 ? `<span data-count>1 / ${slides.length}</span>` : ''}</div>
       <div class="wait-slides">${slides.map((s, i) => `<div class="slide ${i ? '' : 'cur'}" data-slide="${i}" aria-hidden="${i !== 0}"><div class="wait-content">${s.html}</div></div>`).join('')}</div>
       ${slides.length > 1 ? '<div class="prog"><i class="run"></i></div>' : ''}
+      ${foot}
     </div>`;
   }];
 
@@ -477,11 +487,11 @@
       <div class="${IN(440)}">${countBlock('brb')}</div>
     </div>`];
 
-  R.brbShowcase = [() => ({ list: pmini(), event: eventLogo() ? { logo: eventLogo(), name: S.show.event.name || '', place: S.show.event.place || '' } : null, url: S.show.overlays.qr ? S.show.info.promoUrl : '', cap: S.show.info.promoCaption }), ({ list, event: ev, url, cap }) => {
+  R.brbShowcase = [() => ({ list: pmini(), event: eventCard(), url: S.show.overlays.qr ? S.show.info.promoUrl : '', cap: S.show.info.promoCaption }), ({ list, event: ev, url, cap }) => {
     // No partners yet: plug the event the show is broadcasting from, like the Ending card does.
     if (!list.length) return ev ? `<div class="abs showcase brb-event ${IN(300, 'right')}">
       <div class="head"><div><b>LIVE FROM</b><span>ถ่ายทอดสดจากงาน</span></div></div>
-      <div class="ev"><img class="${IN(420, 'pop')}" src="/media/partners/${esc(ev.logo)}" alt="">${ev.name ? `<b>${esc(ev.name)}</b>` : ''}${ev.place ? `<span>${esc(ev.place)}</span>` : ''}</div>
+      ${eventCardHtml(ev, 'ev')}
       ${url ? `<div class="promo-row"><img src="${qrUrl(url)}" alt=""><div class="cap"><small>SCAN ME</small>${esc(cap || 'สแกนเพื่อดูรายละเอียด')}</div></div>` : ''}</div>` : '';
     const o = ordered(list);
     const heads = o.map((p) => (p.tier === 'main' ? 'MAIN PARTNER' : 'OUR PARTNERS'));
@@ -506,7 +516,7 @@
       </div>`;
   }];
 
-  R.endingPartners = [() => ({ list: pmini(), url: S.show.info.promoUrl, cap: S.show.info.promoCaption, event: eventLogo() ? { logo: eventLogo(), name: S.show.event.name || '', place: S.show.event.place || '' } : null }), (d) => {
+  R.endingPartners = [() => ({ list: pmini(), url: S.show.info.promoUrl, cap: S.show.info.promoCaption, event: eventCard() }), (d) => {
     const main = d.list.find((p) => p.tier === 'main');
     const rest = d.list.filter((p) => p !== main).slice(0, 9);
     const mainHtml = main ? `<div class="mainp ${IN(420, 'pop')}"><small>MAIN PARTNER</small>${logoImg(main)}</div>` : '';
@@ -518,7 +528,7 @@
     const promo = d.url ? `<div class="promo-row ${IN(700)}"><img src="${qrUrl(d.url)}" alt=""><div class="cap"><small>SCAN ME</small>${esc(d.cap || 'สแกนเพื่อดูรายละเอียด')}</div></div>` : '';
     // No partners yet: the card is about the event instead of standing empty.
     const ev = !mainHtml && !grid && d.event;
-    const evHtml = ev ? `<div class="end-event ${IN(420, 'pop')}"><img src="/media/partners/${esc(ev.logo)}" alt="">${ev.name ? `<b>${esc(ev.name)}</b>` : ''}${ev.place ? `<span>${esc(ev.place)}</span>` : ''}</div>` : '';
+    const evHtml = ev ? eventCardHtml(ev, 'end-event') : '';
     if (!mainHtml && !grid && !promo && !evHtml) return '';
     const label = ev ? '<b>LIVE FROM</b><span>ถ่ายทอดสดจากงาน</span>' : mainHtml || grid ? '<b>OUR PARTNERS</b><span>ขอบคุณพันธมิตรที่ร่วมสนับสนุน</span>' : '';
     return `<div class="abs end-right ${IN(250, 'right')}">${label ? `<div class="label ${IN(380, 'fade')}">${label}</div>` : ''}${mainHtml}${grid}${evHtml}${promo}</div>`;

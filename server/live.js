@@ -892,7 +892,7 @@ export class Live extends LiveDevices {
       case 'event':
       case 'client': {
         // Text fields only; logos come in through /api/<event|client>/logo. logo: '' removes it.
-        const limits = a.type === 'event' ? { name: 120, place: 120 } : { name: 120, person: 120, phone: 60, line: 60, website: 120, contact: 200 };
+        const limits = a.type === 'event' ? { name: 120, place: 120, date: 120 } : { name: 120, person: 120, phone: 60, line: 60, website: 120, contact: 200 };
         const target = show[a.type];
         for (const [k, max] of Object.entries(limits)) if (typeof a.patch?.[k] === 'string') target[k] = a.patch[k].slice(0, max);
         const oldLogo = target.logo;

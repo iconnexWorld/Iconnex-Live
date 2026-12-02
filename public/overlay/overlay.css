@@ -394,11 +394,16 @@ img { display: block; }
 .showcase .foot { padding: 16px 28px 18px; border-top: 1px solid #E1E7F0; font-size: 20px; font-weight: 600; min-height: 64px; position: relative; }
 .showcase .foot span { position: absolute; left: 28px; right: 28px; top: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0; transition: opacity .5s var(--ease); }
 .showcase .foot span.cur { opacity: 1; }
-.brb-event { top: 200px; }
-.brb-event .ev { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 36px 28px 28px; text-align: center; }
-.brb-event .ev img { width: 300px; height: 300px; object-fit: contain; margin-bottom: 16px; filter: drop-shadow(0 8px 20px rgba(10,31,68,.18)); }
-.brb-event .ev b { font-size: 34px; font-weight: 700; line-height: 1.3; }
-.brb-event .ev span { font-size: 22px; color: var(--muted); line-height: 1.45; }
+.brb-event { top: 150px; }
+.brb-event .ev { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 32px 36px 28px; text-align: center; }
+.brb-event .ev img { width: 220px; height: 220px; object-fit: contain; margin-bottom: 12px; filter: drop-shadow(0 8px 20px rgba(10,31,68,.18)); }
+/* Shared by the BRB and Ending event cards. */
+.ev b, .end-event b { font-size: 34px; font-weight: 700; line-height: 1.3; }
+.ev p, .end-event p { margin: 0; font-size: 21px; color: var(--muted); line-height: 1.45; max-width: 520px; }
+.ev-rows { align-self: stretch; margin: 18px 0 0; display: grid; gap: 10px; text-align: left; }
+.ev-rows div { display: flex; align-items: baseline; gap: 16px; padding: 12px 18px; border-radius: 10px; background: var(--mist); }
+.ev-rows dt { flex: none; width: 100px; font-size: 15px; font-weight: 700; letter-spacing: .04em; color: var(--blue); }
+.ev-rows dd { margin: 0; font-size: 22px; font-weight: 600; line-height: 1.45; }
 .brb-event .promo-row { display: flex; align-items: center; gap: 20px; padding: 20px 28px; border-top: 1px solid #E1E7F0; }
 .brb-event .promo-row img { width: 112px; height: 112px; }
 .brb-event .promo-row .cap { font-size: 20px; font-weight: 600; line-height: 1.45; }
@@ -430,11 +435,22 @@ img { display: block; }
 .wait-partner img { width: 620px; height: 265px; }
 .wait-partner .text { font-size: 62px; -webkit-line-clamp: 4; }
 .wait-contact { display: flex; align-items: center; justify-content: center; gap: 36px; }
-.wait-contact .socials-list { flex: 1; min-width: 0; }
 .wait-contact .socials-list strong { font-size: 25px; }
 .wait-qr { flex: none; width: 310px; padding: 22px; border-radius: 14px; background: var(--mist); }
 .wait-qr img { width: 100%; aspect-ratio: 1; padding: 20px; background: #fff; }
 .wait-qr p { margin-top: 14px; font-size: 22px; text-align: center; -webkit-line-clamp: 3; }
+.wait-kicker { display: flex; align-items: center; gap: 14px; margin-bottom: 22px; color: var(--blue); font-size: 18px; font-weight: 700; letter-spacing: .16em; font-variant-numeric: tabular-nums; }
+.wait-kicker::before { content: ''; width: 40px; height: 3px; border-radius: 3px; background: var(--blue); }
+.wait-contact .socials-col { flex: 1; min-width: 0; }
+.wait-contact h3 { margin: 0; font-size: 40px; font-weight: 700; line-height: 1.3; }
+.wait-contact .sub { margin: 4px 0 14px; font-size: 24px; }
+/* Event strip under every slide: the deck promotes where the show is broadcasting from. */
+.wait-foot { flex: none; display: flex; align-items: center; gap: 20px; padding: 18px 48px; background: var(--mist); border-top: 1px solid var(--line); }
+.wait-foot img { width: 64px; height: 64px; object-fit: contain; }
+.wait-foot div { flex: 1; min-width: 0; }
+.wait-foot b { display: block; font-size: 24px; font-weight: 700; line-height: 1.3; }
+.wait-foot span { display: block; font-size: 19px; color: var(--muted); line-height: 1.45; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wait-foot em { font-style: normal; font-size: 14px; font-weight: 700; letter-spacing: .18em; color: var(--blue); }
 .wait-deck .prog { height: 5px; margin: 0 48px 26px; border-radius: 5px; overflow: hidden; background: var(--mist); }
 .wait-deck .prog i { display: block; height: 100%; background: var(--blue); transform-origin: left; }
 
@@ -481,9 +497,7 @@ img { display: block; }
 .end-right .grid .cell { min-height: 0; border-radius: 12px; border: 1px solid #E1E7F0; display: flex; align-items: center; justify-content: center; padding: 18px; font-size: 24px; font-weight: 700; text-align: center; overflow: hidden; }
 .end-right .grid img { width: 100%; height: 100%; object-fit: contain; }
 .end-right .end-event { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; text-align: center; }
-.end-right .end-event img { width: 360px; height: 360px; max-height: 100%; object-fit: contain; margin-bottom: 14px; filter: drop-shadow(0 8px 20px rgba(10,31,68,.18)); }
-.end-right .end-event b { font-size: 34px; font-weight: 700; line-height: 1.3; }
-.end-right .end-event span { font-size: 22px; color: var(--muted); }
+.end-right .end-event img { width: 260px; height: 260px; min-height: 0; flex: 0 1 auto; object-fit: contain; margin-bottom: 14px; filter: drop-shadow(0 8px 20px rgba(10,31,68,.18)); }
 .end-right .promo-row { flex: none; margin-top: auto; display: flex; align-items: center; gap: 20px; padding-top: 24px; border-top: 1px solid #E1E7F0; }
 .end-right .promo-row img { width: 140px; height: 140px; }
 .end-right .promo-row .cap { font-size: 22px; font-weight: 600; line-height: 1.4; }

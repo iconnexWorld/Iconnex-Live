@@ -1241,6 +1241,7 @@
         <div class="card setup-card"><h3>หัวข้อ · งาน</h3>
           ${input('data-info', 'topic', sh.info.topic, 'หัวข้อไลฟ์วันนี้', 'เช่น กลยุทธ์บุกตลาดต่างประเทศ 2027', 400)}
           <div class="setup-two">${input('data-event', 'name', ev.name, 'ชื่องาน', 'เช่น Thailand Expo 2026')}${input('data-event', 'place', ev.place, 'สถานที่', 'เช่น ไบเทค บางนา')}</div>
+          ${input('data-event', 'date', ev.date || '','วัน · เวลางาน', 'เช่น 3–6 ธ.ค. 2569 · 10.00–19.00 น.')}
           ${logo('event', ev.logo, 'โลโก้งาน')}
           <span class="small muted">ขึ้นข้างป้าย LIVE แทนนาฬิกา (หลัก · สนทนา)</span></div>
         <div class="card setup-card"><h3>ลูกค้า</h3>

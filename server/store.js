@@ -49,7 +49,7 @@ const DEFAULT_SHOW = () => ({
   ],
   partners: [],
   // Field shoots: event name + place (+ logo) sit in the LIVE badge; client card on Main and Talk.
-  event: { name: '', place: '', logo: '' },
+  event: { name: '', place: '', date: '', logo: '' },
   // contact: free text from 0.4.0 builds, still shown when set.
   client: { name: '', person: '', phone: '', line: '', website: '', logo: '', contact: '' },
   waitingClips: [],
