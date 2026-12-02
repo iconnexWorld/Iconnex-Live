@@ -477,8 +477,12 @@
       <div class="${IN(440)}">${countBlock('brb')}</div>
     </div>`];
 
-  R.brbShowcase = [() => pmini(), (list) => {
-    if (!list.length) return '';
+  R.brbShowcase = [() => ({ list: pmini(), event: eventLogo() ? { logo: eventLogo(), name: S.show.event.name || '', place: S.show.event.place || '' } : null, url: S.show.overlays.qr ? S.show.info.promoUrl : '', cap: S.show.info.promoCaption }), ({ list, event: ev, url, cap }) => {
+    // No partners yet: plug the event the show is broadcasting from, like the Ending card does.
+    if (!list.length) return ev ? `<div class="abs showcase brb-event ${IN(300, 'right')}">
+      <div class="head"><div><b>LIVE FROM</b><span>ถ่ายทอดสดจากงาน</span></div></div>
+      <div class="ev"><img class="${IN(420, 'pop')}" src="/media/partners/${esc(ev.logo)}" alt="">${ev.name ? `<b>${esc(ev.name)}</b>` : ''}${ev.place ? `<span>${esc(ev.place)}</span>` : ''}</div>
+      ${url ? `<div class="promo-row"><img src="${qrUrl(url)}" alt=""><div class="cap"><small>SCAN ME</small>${esc(cap || 'สแกนเพื่อดูรายละเอียด')}</div></div>` : ''}</div>` : '';
     const o = ordered(list);
     const heads = o.map((p) => (p.tier === 'main' ? 'MAIN PARTNER' : 'OUR PARTNERS'));
     return `<div class="abs showcase ${IN(300, 'right')}" data-rotate="${o.length}" data-heads="${esc(JSON.stringify(heads))}">
