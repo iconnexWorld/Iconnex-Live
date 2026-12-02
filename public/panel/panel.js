@@ -245,9 +245,12 @@
     paint('phStatus', ok ? `<i></i>OBS เชื่อมต่อแล้ว` : `<i class="bad"></i>OBS ไม่ได้เชื่อมต่อ`);
     $('phTitle').textContent = panelTabs.find(([id]) => id === activeView)?.[1] || '';
 
-    paint('recBtn', holdBtn('rec'));
-    paint('liveBtn', holdBtn('live'));
-    paint('liveBtnPhone', holdBtn('live', true));
+    if (!ui.holding) {
+      paint('recBtn', holdBtn('rec'));
+      paint('liveBtn', holdBtn('live'));
+      paint('recBtnPhone', holdBtn('rec', true));
+      paint('liveBtnPhone', holdBtn('live', true));
+    }
     paint('phCard', `<span>สตรีม</span><b>${L.stream.active ? `On Air ${esc(L.stream.timecode)}` : L.rehearsal ? 'กำลังซ้อม' : 'Offline'}</b>${ui.ptab === 'scene' ? '' : `<span>Program · ${esc(sceneName(L.program))}</span>`}`);
 
     let banner = '';
@@ -562,8 +565,9 @@
       return `<button class="hold live ${on ? 'on' : ''} ${holding ? 'holding' : ''}" data-hold="live" ${disabled}><span class="fill"></span>${on && !phone ? '<span class="pulse"></span>' : ''}<span class="txt"><b>${title}</b><small>${hint}</small></span></button>`;
     }
     const on = L.record.active;
-    const title = on ? `REC ${esc(L.record.timecode)}` : 'อัดวิดีโอ';
-    const hint = holding ? 'ปล่อยเพื่อยกเลิก' : on ? 'กดค้างเพื่อหยุด' : 'กดค้างเพื่อเริ่ม';
+    // Phone: short title, timecode below, so it fits the narrow button.
+    const title = on ? (phone ? 'หยุดอัด' : `REC ${esc(L.record.timecode)}`) : 'อัดวิดีโอ';
+    const hint = holding ? 'ปล่อยเพื่อยกเลิก' : on ? (phone ? esc(L.record.timecode.split('.')[0]) : 'กดค้างเพื่อหยุด') : 'กดค้างเพื่อเริ่ม';
     return `<button class="hold rec ${on ? 'on' : ''} ${holding ? 'holding' : ''}" data-hold="rec" ${disabled}><span class="fill"></span><span class="ic ${on ? 'sq' : ''}"></span><span class="txt"><b>${title}</b><small>${hint}</small></span></button>`;
   }
 
@@ -2234,10 +2238,18 @@
     if (!ready() || on === outputActive(kind) || (kind === 'live' && on && S.live.rehearsal)) return;
     act(kind === 'live' ? 'stream' : 'record', { on });
   }
+  let holdStarted = 0;
   function startHold(kind) {
     const on = !outputActive(kind);
     ui.holding = kind;
-    render();
+    holdStarted = Date.now();
+    // Mark the pressed buttons in place: a re-render would swap the element under the finger
+    // and restart the fill (render() skips hold buttons while one is held).
+    for (const el of document.querySelectorAll(`[data-hold="${kind}"]`)) {
+      el.classList.add('holding');
+      const hint = el.querySelector('small');
+      if (hint) hint.textContent = 'ปล่อยเพื่อยกเลิก';
+    }
     clearTimeout(holdTimer);
     holdTimer = setTimeout(() => {
       ui.holding = null;
@@ -2250,6 +2262,8 @@
     if (!ui.holding) return;
     clearTimeout(holdTimer);
     ui.holding = null;
+    // A quick tap does nothing on its own: say how to use it.
+    if (Date.now() - holdStarted < 400) toast('กดค้างไว้ 1.5 วินาที');
     render();
   }
   document.addEventListener('pointerdown', (e) => {
