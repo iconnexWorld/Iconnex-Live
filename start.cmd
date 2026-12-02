@@ -11,5 +11,5 @@ if not exist "%~dp0node_modules" (
   echo กำลังติดตั้งครั้งแรก...
   call npm.cmd install --omit=dev
 )
-start "Iconnex Live" cmd /c "chcp 65001 >nul & title Iconnex Live & cd /d ""%~dp0"" & node ""%~dp0server\index.js"" || pause"
+start "Iconnex Live" /D "%~dp0" cmd /c "chcp 65001 >nul & title Iconnex Live & node server\index.js || pause"
 exit /b 0
