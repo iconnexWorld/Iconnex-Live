@@ -1887,7 +1887,14 @@
         if (await act('speakerUpdate', { id: v, name: box.querySelector('[data-sp=name]').value.trim() || 'ไม่มีชื่อ', role: box.querySelector('[data-sp=role]').value.trim() })) ui.editingSpeaker = null;
         break;
       }
-      case 'spDel': if (await ask('ลบผู้พูดคนนี้?')) { act('speakerDelete', { id: v }); ui.editingSpeaker = null; } break;
+      case 'spDel':
+        if (await ask('ลบผู้พูดคนนี้?')) {
+          // A name typed just before deleting must not save after the speaker is gone.
+          for (const f of ['name', 'role']) clearTimeout(timers[`sp:${v}:${f}`]);
+          act('speakerDelete', { id: v });
+          ui.editingSpeaker = null;
+        }
+        break;
       case 'spMove': act('speakerMove', { id: v, dir: b.dataset.dir }); break;
       case 'pAdd': act('partnerAdd', { name: 'Partner ใหม่' }); break;
       case 'pTier': { const p = S.show.partners.find((x) => x.id === v); act('partnerUpdate', { id: v, tier: p.tier === 'main' ? 'partner' : 'main' }); break; }
