@@ -894,10 +894,12 @@ export class Live extends LiveDevices {
         // Text fields only; logos come in through /api/<event|client>/logo. logo: '' removes it.
         const limits = a.type === 'event' ? { name: 120, place: 120, date: 120 } : { name: 120, person: 120, phone: 60, line: 60, website: 120, contact: 200 };
         const target = show[a.type];
+        const previous = { ...target };
         for (const [k, max] of Object.entries(limits)) if (typeof a.patch?.[k] === 'string') target[k] = a.patch[k].slice(0, max);
         const oldLogo = target.logo;
         if (a.patch?.logo === '') target.logo = '';
-        this.showSaved();
+        try { this.showSaved(); }
+        catch (error) { show[a.type] = previous; throw error; }
         if (oldLogo && !target.logo) removePartnerLogo(show, oldLogo);
         return;
       }
@@ -921,25 +923,31 @@ export class Live extends LiveDevices {
         }
         return;
       }
-      case 'speakerAdd': {
-        const id = newId();
-        show.speakers.push({ id, name: String(a.name || 'ผู้พูดใหม่').slice(0, 80), role: String(a.role || '').slice(0, 120) });
-        this.showSaved();
-        return { id };
-      }
-      case 'speakerUpdate': {
-        const sp = show.speakers.find((x) => x.id === a.id);
-        if (!sp) throw new Error('ไม่พบผู้พูด');
-        if (typeof a.name === 'string') sp.name = a.name.slice(0, 80);
-        if (typeof a.role === 'string') sp.role = a.role.slice(0, 120);
-        return this.showSaved();
-      }
+      // Speaker edits swap in a new list, so a failed save can put the old one back.
+      case 'speakerAdd':
+      case 'speakerUpdate':
       case 'speakerDelete':
-        show.speakers = show.speakers.filter((x) => x.id !== a.id);
-        return this.showSaved();
-      case 'speakerMove':
-        show.speakers = move(show.speakers, a.id, a.dir);
-        return this.showSaved();
+      case 'speakerMove': {
+        const previous = show.speakers;
+        let next;
+        let result;
+        if (a.type === 'speakerAdd') {
+          result = { id: newId() };
+          next = [...previous, { id: result.id, name: String(a.name || 'ผู้พูดใหม่').slice(0, 80), role: String(a.role || '').slice(0, 120) }];
+        } else if (a.type === 'speakerUpdate') {
+          const sp = previous.find((x) => x.id === a.id);
+          if (!sp) throw new Error('ไม่พบผู้พูด');
+          const patch = {};
+          if (typeof a.name === 'string') patch.name = a.name.slice(0, 80);
+          if (typeof a.role === 'string') patch.role = a.role.slice(0, 120);
+          next = previous.map((x) => x === sp ? { ...x, ...patch } : x);
+        } else if (a.type === 'speakerDelete') next = previous.filter((x) => x.id !== a.id);
+        else next = move(previous, a.id, a.dir);
+        show.speakers = next;
+        try { this.showSaved(); }
+        catch (error) { show.speakers = previous; throw error; }
+        return result;
+      }
       case 'partnerAdd':
         show.partners.push({ id: newId(), name: String(a.name || 'Partner ใหม่').slice(0, 80), tier: 'partner', on: true, logo: null });
         return this.showSaved();

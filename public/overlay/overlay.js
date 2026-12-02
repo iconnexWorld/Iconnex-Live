@@ -68,8 +68,8 @@
   // The event's logo sits beside ours (× between) wherever our logo shows.
   const eventLogo = () => S.show.event?.logo || '';
   // "Live from" card (BRB, Ending) when there are no partners: logo, name, topic, then date and place rows.
-  const eventCard = () => eventLogo() ? { logo: eventLogo(), name: S.show.event.name || '', place: S.show.event.place || '', date: S.show.event.date || '', topic: S.show.info.topic || '' } : null;
-  const eventCardHtml = (ev, cls) => `<div class="${cls}"><img class="${IN(420, 'pop')}" src="/media/partners/${esc(ev.logo)}" alt="">${ev.name ? `<b>${esc(ev.name)}</b>` : ''}${ev.topic ? `<p>${esc(ev.topic)}</p>` : ''}
+  const eventCard = () => eventLogo() || S.show.event?.name ? { logo: eventLogo(), name: S.show.event.name || '', place: S.show.event.place || '', date: S.show.event.date || '', topic: S.show.info.topic || '' } : null;
+  const eventCardHtml = (ev, cls) => `<div class="${cls}">${ev.logo ? `<img class="${IN(420, 'pop')}" src="/media/partners/${esc(ev.logo)}" alt="">` : ''}${ev.name ? `<b>${esc(ev.name)}</b>` : ''}${ev.topic ? `<p>${esc(ev.topic)}</p>` : ''}
     ${ev.date || ev.place ? `<dl class="ev-rows">${ev.date ? `<div><dt>วัน · เวลา</dt><dd>${esc(ev.date)}</dd></div>` : ''}${ev.place ? `<div><dt>สถานที่</dt><dd>${esc(ev.place)}</dd></div>` : ''}</dl>` : ''}</div>`;
   const coLogo = (cls = '') => eventLogo() ? `<span class="co-logo ${cls}"><i aria-hidden="true"></i><img src="/media/partners/${esc(eventLogo())}" alt="${esc(S.show.event?.name || '')}"></span>` : '';
   // Talk boxes and the active camera, resolved by the server (server/devices.js).
@@ -464,7 +464,7 @@
       slides.push({ label: 'ติดตามเรา', html: `<div class="wait-contact"><div class="socials-col">${intro}${rows ? `<ul class="wait-list socials-list">${rows}</ul>` : ''}</div>${qr}</div>` });
     }
     const ev = d.event;
-    const foot = ev ? `<div class="wait-foot"><img src="/media/partners/${esc(ev.logo)}" alt=""><div>${ev.name ? `<b>${esc(ev.name)}</b>` : ''}<span>${esc([ev.date, ev.place].filter(Boolean).join(' · '))}</span></div><em>LIVE FROM</em></div>` : '';
+    const foot = ev ? `<div class="wait-foot">${ev.logo ? `<img src="/media/partners/${esc(ev.logo)}" alt="">` : ''}<div>${ev.name ? `<b>${esc(ev.name)}</b>` : ''}<span>${esc([ev.date, ev.place].filter(Boolean).join(' · '))}</span></div><em>LIVE FROM</em></div>` : '';
     return `<div class="abs wait-deck ${IN(260, 'right')}" data-rotate="${slides.length}" data-heads="${esc(JSON.stringify(slides.map((s) => s.label)))}">
       <div class="wait-deck-head"><b data-head>${slides[0].label}</b>${slides.length > 1 ? `<span data-count>1 / ${slides.length}</span>` : ''}</div>
       <div class="wait-slides">${slides.map((s, i) => `<div class="slide ${i ? '' : 'cur'}" data-slide="${i}" aria-hidden="${i !== 0}"><div class="wait-content">${s.html}</div></div>`).join('')}</div>
